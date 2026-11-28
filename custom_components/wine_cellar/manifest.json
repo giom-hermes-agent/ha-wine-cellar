@@ -1,8 +1,9 @@
 {
   "domain": "wine_cellar",
-  "name": "Cork Dork",
+  "name": "Ma Cave à Vin",
   "codeowners": [
-    "@BaconWappedBitcoin"
+    "@Giom-V",
+    "@giom-hermes-agent"
   ],
   "config_flow": true,
   "dependencies": [
@@ -11,9 +12,9 @@
     "persistent_notification",
     "websocket_api"
   ],
-  "documentation": "https://github.com/BaconWappedBitcoin/ha-wine-cellar",
+  "documentation": "https://github.com/giom-hermes-agent/ha-wine-cellar",
   "iot_class": "local_polling",
-  "issue_tracker": "https://github.com/BaconWappedBitcoin/ha-wine-cellar/issues",
+  "issue_tracker": "https://github.com/giom-hermes-agent/ha-wine-cellar/issues",
   "requirements": [],
-  "version": "2.15.0"
+  "version": "2.16.0"
 }

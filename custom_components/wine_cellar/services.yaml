@@ -113,9 +113,9 @@ scan_barcode:
 sync_vivino:
   name: Sync Vivino
   description: >-
-    Import your Vivino cellar and wishlist into Cork Dork. New cellar bottles
-    are added as unassigned wines and wishlist wines go to the buy list.
-    Requires Vivino credentials in the integration options.
+    Importe et synchronise votre cave Vivino dans Ma Cave à Vin. Les nouvelles
+    bouteilles arrivent dans l'onglet À ranger (Unassigned). Nécessite l'URL
+    de la cave et le cookie de session dans les options de l'intégration.
   fields:
     target:
       name: Target

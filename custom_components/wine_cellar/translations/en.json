@@ -2,19 +2,19 @@
   "config": {
     "step": {
       "user": {
-        "title": "Cork Dork",
-        "description": "Set up Cork Dork. This will create a wine inventory with default cabinet sections. You can customize the layout after setup.",
+        "title": "Ma Cave à Vin",
+        "description": "Set up Ma Cave à Vin. This will create a wine inventory with default cabinet sections. You can customize the layout after setup.",
         "data": {}
       }
     },
     "abort": {
-      "single_instance_allowed": "Cork Dork is already configured."
+      "single_instance_allowed": "Ma Cave à Vin is already configured."
     }
   },
   "options": {
     "step": {
       "init": {
-        "title": "Cork Dork Options",
+        "title": "Ma Cave à Vin Options",
         "description": "To sync your Vivino cellar, paste your cellar page URL and your Vivino session cookie (see the docs: docs/vivino-import.md). The cookie is verified against your cellar when you save.",
         "data": {
           "default_wine_type": "Default wine type for new entries",

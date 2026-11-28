@@ -54,7 +54,7 @@ class WineCellarConfigFlow(ConfigFlow, domain=DOMAIN):
 
         if user_input is not None:
             return self.async_create_entry(
-                title="Cork Dork",
+                title="Ma Cave à Vin",
                 data=user_input,
             )
 

@@ -1183,10 +1183,10 @@ async def async_sync_from_vivino(
         if auth_failed and not result["cellar_imported"]:
             persistent_notification.async_create(
                 hass,
-                "Cork Dork could not read your Vivino cellar — the session "
-                "cookie has expired. Open Settings > Devices & Services > "
-                "Cork Dork > Configure and paste a fresh Vivino session cookie.",
-                title="Vivino session expired",
+                "Ma Cave à Vin n'a pas pu lire votre cave Vivino — le cookie de "
+                "session a expiré. Ouvrez Paramètres > Appareils et services > "
+                "Ma Cave à Vin > Configurer et collez un nouveau cookie de session.",
+                title="Session Vivino expirée",
                 notification_id="wine_cellar_vivino_reauth",
             )
         elif not result["errors"]:
@@ -1197,10 +1197,10 @@ async def async_sync_from_vivino(
         if result.get("cellar_conflicts"):
             persistent_notification.async_create(
                 hass,
-                f"{result['cellar_conflicts']} wine(s) changed in both Cork Dork "
-                "and Vivino since the last sync and couldn't be reconciled "
-                "automatically. Adjust one side to match, then sync again.",
-                title="Vivino sync conflicts",
+                f"{result['cellar_conflicts']} vin(s) modifié(s) à la fois dans "
+                "Ma Cave à Vin et sur Vivino depuis la dernière synchro. "
+                "Résolvez le conflit depuis la carte puis relancez la synchro.",
+                title="Conflits de synchro Vivino",
                 notification_id="wine_cellar_vivino_conflicts",
             )
         else:

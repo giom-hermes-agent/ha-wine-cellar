@@ -53,7 +53,7 @@ class WineCellarTotalSensor(SensorEntity):
         """Initialize sensor."""
         self._storage = storage
         self._attr_unique_id = f"{entry.entry_id}_total_bottles"
-        self._attr_name = "Cork Dork Total Bottles"
+        self._attr_name = "Ma Cave à Vin Total Bouteilles"
 
     @property
     def native_value(self) -> int:
@@ -80,7 +80,7 @@ class WineCellarCapacitySensor(SensorEntity):
         """Initialize sensor."""
         self._storage = storage
         self._attr_unique_id = f"{entry.entry_id}_capacity"
-        self._attr_name = "Cork Dork Capacity"
+        self._attr_name = "Ma Cave à Vin Capacité"
 
     @property
     def native_value(self) -> float:
@@ -112,7 +112,7 @@ class WineCellarVivinoSyncSensor(SensorEntity):
         """Initialize sensor."""
         self._hass = hass
         self._attr_unique_id = f"{entry.entry_id}_vivino_sync"
-        self._attr_name = "Cork Dork Vivino Cellar"
+        self._attr_name = "Ma Cave à Vin Synchro Vivino"
 
     def _status(self) -> dict[str, Any] | None:
         domain_data = self._hass.data.get(DOMAIN, {})
@@ -172,7 +172,7 @@ class WineCellarCabinetSensor(SensorEntity):
         self._storage = storage
         self._cabinet_id = cabinet["id"]
         self._attr_unique_id = f"{entry.entry_id}_{cabinet['id']}_count"
-        self._attr_name = f"Cork Dork {cabinet['name']}"
+        self._attr_name = f"Ma Cave à Vin {cabinet['name']}"
 
     @property
     def native_value(self) -> int:

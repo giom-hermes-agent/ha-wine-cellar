@@ -1,0 +1,59 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Ma Cave à Vin",
+        "description": "Configurez Ma Cave à Vin. Cela crée votre inventaire avec des zones de stockage personnalisables.",
+        "data": {}
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Ma Cave à Vin est déjà configurée."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Options — Ma Cave à Vin",
+        "description": "Pour synchroniser votre cave Vivino, collez l'URL de votre page de cave Vivino et votre cookie de session (voir docs/vivino-import.md). Le cookie est vérifié dès l'enregistrement.",
+        "data": {
+          "default_wine_type": "Type de vin par défaut",
+          "ai_provider": "Fournisseur IA (optionnel)",
+          "gemini_api_key": "Clé API Google Gemini",
+          "gemini_model": "Modèle Gemini",
+          "ai_base_url": "URL de base IA (compatible OpenAI)",
+          "ai_api_key": "Clé API IA (Bearer token)",
+          "ai_model": "Nom du modèle IA",
+          "vivino_cellar_url": "URL de la cave Vivino",
+          "vivino_session_cookie": "Cookie de session Vivino (_ruby-web_session)",
+          "vivino_mode": "Mode de synchronisation Vivino",
+          "vivino_auto_sync": "Synchroniser automatiquement la cave Vivino deux fois par jour"
+        },
+        "data_description": {
+          "gemini_model": "Format : gemini-2.5-flash",
+          "ai_base_url": "Format : https://host ou https://host/v1/chat/completions",
+          "ai_api_key": "Envoyée en en-tête Authorization: Bearer ***",
+          "ai_model": "Nom exact du modèle attendu par votre fournisseur",
+          "vivino_cellar_url": "Ouvrez votre cave sur vivino.com et copiez l'URL complète (se termine par /cellars/XXXXXXX).",
+          "vivino_mode": "Import : miroir lecture seule depuis Vivino. Synchronize : synchronisation bidirectionnelle (les bouteilles ajoutées ou bues dans Home Assistant sont renvoyées vers Vivino)."
+        }
+      }
+    },
+    "error": {
+      "ai_provider_incomplete": "L'URL, la clé API et le modèle sont requis pour un fournisseur compatible OpenAI.",
+      "ai_provider_invalid_auth": "Clé API IA refusée par le serveur.",
+      "ai_provider_cannot_connect": "Impossible de se connecter à l'URL du fournisseur IA.",
+      "vivino_invalid_auth": "Vivino a rejeté le cookie de session (expiré ou invalide). Copiez un cookie frais depuis votre navigateur.",
+      "vivino_cannot_connect": "Impossible de joindre Vivino — vérifiez votre connexion réseau.",
+      "vivino_incomplete": "Renseignez à la fois l'URL de la cave et le cookie de session, ou laissez les deux vides pour désactiver."
+    }
+  },
+  "selector": {
+    "vivino_mode": {
+      "options": {
+        "import": "Import (lecture seule — n'écrit jamais sur Vivino)",
+        "sync": "Synchronisation (bidirectionnelle — renvoie vos changements vers Vivino)"
+      }
+    }
+  }
+}
