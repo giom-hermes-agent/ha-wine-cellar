@@ -80,9 +80,7 @@ class WineCellarOptionsFlow(OptionsFlow):
         errors: dict[str, str] = {}
 
         if user_input is not None:
-            errors = await self._async_validate_ai_provider(user_input)
-            if not errors:
-                errors = await self._async_validate_vivino(user_input)
+            errors = await self._async_validate_vivino(user_input)
             if not errors:
                 return self.async_create_entry(title="", data=user_input)
 
@@ -100,28 +98,12 @@ class WineCellarOptionsFlow(OptionsFlow):
                         default=current.get("default_wine_type", "red"),
                     ): vol.In(["red", "white", "rosé", "sparkling", "dessert"]),
                     vol.Optional(
-                        CONF_AI_PROVIDER,
-                        default=current.get(CONF_AI_PROVIDER, DEFAULT_AI_PROVIDER),
-                    ): vol.In(AI_PROVIDERS),
-                    vol.Optional(
                         CONF_GEMINI_API_KEY,
                         default=current.get(CONF_GEMINI_API_KEY, ""),
                     ): str,
                     vol.Optional(
                         CONF_GEMINI_MODEL,
                         default=current.get(CONF_GEMINI_MODEL, DEFAULT_GEMINI_MODEL),
-                    ): str,
-                    vol.Optional(
-                        CONF_AI_BASE_URL,
-                        default=current.get(CONF_AI_BASE_URL, ""),
-                    ): str,
-                    vol.Optional(
-                        CONF_AI_API_KEY,
-                        default=current.get(CONF_AI_API_KEY, ""),
-                    ): str,
-                    vol.Optional(
-                        CONF_AI_MODEL,
-                        default=current.get(CONF_AI_MODEL, ""),
                     ): str,
                     vol.Optional(
                         CONF_VIVINO_CELLAR_URL,

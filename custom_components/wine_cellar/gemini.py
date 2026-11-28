@@ -709,10 +709,10 @@ class GeminiVisionClient(BaseAIClient):
         if extra_image_base64:
             parts.append({"inlineData": {"mimeType": "image/jpeg", "data": extra_image_base64}})
 
-        body = {
+        body: dict[str, Any] = {
             "contents": [{"parts": parts}],
+            "tools": [{"google_search": {}}],
             "generationConfig": {
-                "responseMimeType": "application/json",
                 "temperature": temperature,
             },
         }
@@ -758,7 +758,11 @@ class GeminiVisionClient(BaseAIClient):
                     _LOGGER.warning("Gemini response has no parts")
                     return {"error": "Gemini returned empty response"}
 
-                text = parts_out[0].get("text", "")
+                text = "".join(
+                    p.get("text", "")
+                    for p in parts_out
+                    if isinstance(p, dict) and not p.get("thought")
+                )
                 _LOGGER.debug("Gemini raw response: %s", text[:500])
                 return parse_json_response(text)
 
