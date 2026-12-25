@@ -158,6 +158,7 @@ class WineCellarVivinoSyncSensor(SensorEntity):
             "wishlist_total": status.get("wishlist_total"),
             "wishlist_imported": status.get("wishlist_imported"),
             "errors": status.get("errors", []),
+            "debug": status.get("debug"),
         }
 
 

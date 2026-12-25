@@ -279,6 +279,7 @@ class VivinoAccountClient:
         self.user_id: int | None = None
         self._session_rejected = False
         self.token_diagnostics: dict[str, Any] = {}
+        self.last_debug: dict[str, Any] = {}
         # Wine pages change rarely; the cache keeps the lookup to one request
         # per wine per sync even if the same wine appears several times.
         self._detail_cache: dict[str, dict[str, str]] = {}
@@ -408,14 +409,27 @@ class VivinoAccountClient:
         """Return the user's Vivino cellar as parsed wine dicts."""
         records: list[dict[str, Any]] = []
         seen: set[str] = set()
+        debug: dict[str, Any] = {"path": self._path}
         for page in range(1, MAX_PAGES + 1):
             props = await self._get_props(page)
+            if page == 1:
+                debug["props_keys"] = list(props.keys()) if isinstance(props, dict) else []
+                summary: dict[str, Any] = {}
+                if isinstance(props, dict):
+                    for k, v in props.items():
+                        if isinstance(v, list):
+                            summary[k] = f"list[{len(v)}]"
+                        elif isinstance(v, dict):
+                            summary[k] = f"dict({list(v.keys())[:8]})"
+                        else:
+                            summary[k] = type(v).__name__
+                debug["props_summary"] = summary
             batch = _find_wine_array(props)
             if not batch:
                 if page == 1 and props:
                     _LOGGER.warning(
                         "Vivino cellar page had no recognizable wine list; "
-                        "props keys: %s", list(props.keys()),
+                        "props summary: %s", debug.get("props_summary"),
                     )
                 break
             new = 0
@@ -434,6 +448,21 @@ class VivinoAccountClient:
                 break
 
         wines = [w for w in (_parse_user_wine(r) for r in records) if w]
+        debug["raw_records"] = len(records)
+        debug["parsed_wines"] = len(wines)
+        if records:
+            r0 = records[0]
+            debug["sample_record_keys"] = list(r0.keys())[:15]
+            extras = r0.get("extras")
+            if isinstance(extras, dict):
+                debug["sample_extras_keys"] = list(extras.keys())[:15]
+                bottles = extras.get("cellar_bottles")
+                if isinstance(bottles, list) and bottles and isinstance(bottles[0], dict):
+                    debug["sample_bottle_keys"] = list(bottles[0].keys())[:20]
+        if wines:
+            debug["sample_owned_counts"] = [w.get("owned_count") for w in wines[:5]]
+        self.last_debug = debug
+        _LOGGER.info("Vivino cellar debug: %s", debug)
         _log_parse_outcome("cellar", records, wines)
         await self._enrich_thin_wines(wines)
         return wines
@@ -1123,6 +1152,8 @@ async def async_sync_from_vivino(
             await _reconcile_cellar(
                 hass, storage, client, cellar, result, mode
             )
+        if client.last_debug:
+            result["debug"] = client.last_debug
 
     if sync_my_wines:
         try:
