@@ -26,7 +26,7 @@
           "vivino_auto_sync": "Synchroniser automatiquement la cave Vivino deux fois par jour"
         },
         "data_description": {
-          "gemini_model": "Ex. : gemini-2.5-flash (Google Search Grounding actif pour les prix et millésimes réels)",
+          "gemini_model": "Ex. : gemini-4-neon, gemini-4-carbon ou gemini-4-helium (Google Search Grounding actif)",
           "vivino_cellar_url": "Ouvrez votre cave sur vivino.com et copiez l'URL complète (se termine par /cellars/XXXXXXX).",
           "vivino_mode": "Import : miroir lecture seule depuis Vivino. Synchronize : synchronisation bidirectionnelle (les bouteilles ajoutées ou bues dans Home Assistant sont renvoyées vers Vivino)."
         }
