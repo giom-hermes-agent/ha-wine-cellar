@@ -2109,8 +2109,8 @@ let CabinetGrid = class CabinetGrid extends i {
               @dragleave=${(e) => this._onDragLeave(e)}
               @drop=${(e) => this._onDrop(e, row, col)}
               title=${frontWine
-                ? `${frontWine.name} (${frontWine.vintage || "NV"})${frontWine.rating ? ` ★${frontWine.rating}` : ""}${wineCount > 1 ? ` [${wineCount}/${cabinetDepth} deep]` : ""}`
-                : `Empty - Row ${row + 1}, Col ${col + 1}`}
+                ? `${frontWine.name} (${frontWine.vintage || "NV"})${frontWine.rating ? ` ★${frontWine.rating}` : ""}${wineCount > 1 ? ` [${wineCount}/${cabinetDepth} prof.]` : ""}`
+                : `Vide — Rangée ${row + 1}, Col. ${col + 1}`}
             >
               ${frontWine
                 ? b `
@@ -2181,7 +2181,7 @@ let CabinetGrid = class CabinetGrid extends i {
         @drop=${(e) => this._onDrop(e, row, col)}
         title=${frontWine
             ? `${frontWine.name} (${frontWine.vintage || "NV"})${frontWine.rating ? ` ★${frontWine.rating}` : ""}${wineCount > 1 ? ` [${wineCount}/${cabinetDepth} deep]` : ""}`
-            : `Empty - Row ${row + 1}, Col ${col + 1}`}
+            : `Vide — Rangée ${row + 1}, Col. ${col + 1}`}
       >
         ${frontWine
             ? b `
@@ -2236,9 +2236,12 @@ let CabinetGrid = class CabinetGrid extends i {
           title=${hasGridRows ? "Tap to view and reorder this rack" : ""}
         >${this.cabinet.name}</div>
         <div class="grid-inner">
-          ${Array.from({ length: rows }, (_, row) => storageRows.has(row)
-            ? this._renderStorageZone(row)
-            : this._renderGridRow(row, cols))}
+          ${Array.from({ length: rows }, (_, i) => {
+            const row = rows - 1 - i;
+            return storageRows.has(row)
+                ? this._renderStorageZone(row)
+                : this._renderGridRow(row, cols);
+        })}
         </div>
         ${this.cabinet.has_bottom_zone
             ? b `
@@ -5950,11 +5953,13 @@ let AddWineDialog = class AddWineDialog extends i {
         const selectedCabinet = this.cabinets.find((c) => c.id === this._wineData.cabinet_id);
         const zones = selectedCabinet?.storage_rows || [];
         const hasZone = !!this._wineData.zone;
+        const rackDepth = selectedCabinet?.depth || 1;
+        const storageRowMap = new Map(zones.map((sr) => [sr.row, sr]));
         return b `
       <div class="dialog-body">
-        <div style="font-weight: 500; margin-bottom: 8px">Choose Location</div>
+        <div style="font-weight: 500; margin-bottom: 8px">Choisir l'emplacement</div>
         <div style="font-size: 0.85em; color: var(--wc-text-secondary); margin-bottom: 12px">
-          Select a cabinet and position for this bottle
+          Sélectionnez un meuble puis cliquez directement sur une case (Rangée 1 en bas)
         </div>
 
         ${this._renderSuggestions()}
@@ -5965,23 +5970,24 @@ let AddWineDialog = class AddWineDialog extends i {
                 class="location-cabinet ${this._wineData.cabinet_id === cab.id ? "selected" : ""}"
                 @click=${() => {
             this._wineData = { ...this._wineData, cabinet_id: cab.id, row: null, col: null, zone: "" };
+            this._error = "";
         }}
               >
                 <div class="cab-name">${cab.name}</div>
-                <div class="cab-info">${cab.rows}×${cab.cols} slots</div>
+                <div class="cab-info">${cab.rows}×${cab.cols} emplacements</div>
               </div>
             `)}
         </div>
 
         ${selectedCabinet && zones.length > 0 ? b `
           <div style="margin-top:12px">
-            <label style="display:block;font-size:0.8em;color:var(--wc-text-secondary);margin-bottom:6px">Bulk / Box Zone</label>
+            <label style="display:block;font-size:0.8em;color:var(--wc-text-secondary);margin-bottom:6px">Zone Vrac / Caisses</label>
             <div style="display:flex;flex-wrap:wrap;gap:6px">
               <button
                 class="btn ${!hasZone ? "btn-primary" : "btn-outline"}"
                 style="font-size:0.8em;padding:6px 10px"
                 @click=${() => this._updateField("zone", "")}
-              >None — use grid Row/Col</button>
+              >Grille de cases</button>
               ${zones.map((sr) => {
             const usage = this._zoneUsage(sr);
             const selected = this._wineData.zone === `storage-${sr.row}`;
@@ -5989,10 +5995,10 @@ let AddWineDialog = class AddWineDialog extends i {
                   <button
                     class="btn ${selected ? "btn-primary" : "btn-outline"}"
                     style="font-size:0.8em;padding:6px 10px${usage.full ? ";opacity:0.5" : ""}"
-                    title=${usage.full ? "Full — free a slot or raise its capacity" : ""}
+                    title=${usage.full ? "Zone pleine" : ""}
                     @click=${() => this._selectZone(sr)}
                   >
-                    ${sr.name || (sr.type === "box" ? "Box" : "Bulk Bin")}
+                    ${sr.name || (sr.type === "box" ? "Caisse" : "Vrac")}
                     <span style="opacity:0.75">${usage.used}/${usage.capacity}</span>
                   </button>
                 `;
@@ -6001,26 +6007,89 @@ let AddWineDialog = class AddWineDialog extends i {
           </div>
         ` : A}
 
-        ${this._wineData.cabinet_id && !hasZone
+        ${selectedCabinet && !hasZone
             ? b `
-              <div class="pos-inputs">
-                <div class="form-group">
-                  <label>Row (1-based)</label>
-                  <input
-                    type="number"
-                    min="1"
-                    .value=${this._wineData.row != null ? (this._wineData.row + 1).toString() : ""}
-                    @input=${(e) => this._updateField("row", parseInt(e.target.value) - 1)}
-                  />
+              <div class="slot-picker-wrap">
+                <div class="slot-picker-header">
+                  <span>Cliquez sur une case :</span>
+                  ${this._wineData.row != null && this._wineData.col != null
+                ? b `<span class="slot-picker-selected-badge">
+                        Rangée ${this._wineData.row + 1}, Col. ${this._wineData.col + 1}
+                      </span>`
+                : b `<span>Aucune case sélectionnée</span>`}
                 </div>
-                <div class="form-group">
-                  <label>Column (1-based)</label>
-                  <input
-                    type="number"
-                    min="1"
-                    .value=${this._wineData.col != null ? (this._wineData.col + 1).toString() : ""}
-                    @input=${(e) => this._updateField("col", parseInt(e.target.value) - 1)}
-                  />
+                <div class="slot-picker-grid">
+                  ${Array.from({ length: selectedCabinet.rows }, (_, i) => {
+                const row = selectedCabinet.rows - 1 - i;
+                const sr = storageRowMap.get(row);
+                if (sr) {
+                    const usage = this._zoneUsage(sr);
+                    return b `
+                        <div class="slot-picker-row">
+                          <span class="slot-picker-label">R${row + 1}</span>
+                          <div
+                            class="slot-picker-zone-bar"
+                            @click=${() => this._selectZone(sr)}
+                          >
+                            ${sr.type === "box" ? "📦" : "◇"} ${sr.name || (sr.type === "box" ? "Caisse" : "Vrac")} (${usage.used}/${usage.capacity})
+                          </div>
+                        </div>
+                      `;
+                }
+                return b `
+                      <div class="slot-picker-row">
+                        <span class="slot-picker-label">R${row + 1}</span>
+                        <div
+                          class="slot-picker-cells"
+                          style="grid-template-columns: repeat(${selectedCabinet.cols}, minmax(22px, 1fr))"
+                        >
+                          ${Array.from({ length: selectedCabinet.cols }, (_, col) => {
+                    const slotWines = this.wines.filter((w) => w.cabinet_id === selectedCabinet.id &&
+                        !w.zone &&
+                        w.row === row &&
+                        w.col === col);
+                    const count = slotWines.length;
+                    const isFull = count >= rackDepth;
+                    const isSelected = this._wineData.row === row && this._wineData.col === col;
+                    const front = slotWines[0];
+                    const bg = front
+                        ? WINE_TYPE_COLORS[front.type] || WINE_TYPE_COLORS.red
+                        : "";
+                    return b `
+                              <button
+                                type="button"
+                                class="slot-picker-cell ${count > 0 ? "filled" : ""} ${isFull ? "full" : ""} ${isSelected ? "selected" : ""}"
+                                style=${bg && !isSelected ? `background: ${bg}` : ""}
+                                ?disabled=${isFull}
+                                title=${isFull
+                        ? `Rangée ${row + 1}, Col. ${col + 1} — Pleine (${count}/${rackDepth})`
+                        : count > 0
+                            ? `Rangée ${row + 1}, Col. ${col + 1} — ${count}/${rackDepth} occupé(s)`
+                            : `Rangée ${row + 1}, Col. ${col + 1} — Libre`}
+                                @click=${() => {
+                        this._wineData = {
+                            ...this._wineData,
+                            row,
+                            col,
+                            zone: "",
+                        };
+                        this._error = "";
+                    }}
+                              >
+                                ${isSelected
+                        ? "✓"
+                        : count > 0 && rackDepth > 1
+                            ? `${count}/${rackDepth}`
+                            : count > 0
+                                ? "•"
+                                : ""}
+                              </button>
+                            `;
+                })}
+                        </div>
+                      </div>
+                    `;
+            })}
                 </div>
               </div>
             `
@@ -6030,10 +6099,10 @@ let AddWineDialog = class AddWineDialog extends i {
 
       <div class="dialog-footer">
         <button class="btn btn-outline" @click=${() => this._goToStep("details")}>
-          ← Back
+          ← Retour
         </button>
         <button class="btn btn-primary" @click=${() => this._onLocationNext()}>
-          Next →
+          Suivant →
         </button>
       </div>
     `;
@@ -6044,18 +6113,18 @@ let AddWineDialog = class AddWineDialog extends i {
         // findable position — it silently vanishes (assigned to the cabinet,
         // but rendered nowhere). Catch that here instead of at save time.
         if (d.cabinet_id && !d.zone && (d.row == null || d.col == null || isNaN(d.row) || isNaN(d.col))) {
-            this._error = "Pick a zone, or enter both Row and Column, so the bottle has a findable spot.";
+            this._error = "Choisissez une zone ou cliquez sur une case libre de la grille.";
             return;
         }
         const cabinet = this.cabinets.find((c) => c.id === d.cabinet_id);
         if (cabinet && !d.zone && d.row != null && d.col != null) {
             if (d.row < 0 || d.row >= cabinet.rows || d.col < 0 || d.col >= cabinet.cols) {
-                this._error = `That slot is outside ${cabinet.name} (${cabinet.rows} rows × ${cabinet.cols} columns).`;
+                this._error = `Case hors limites pour ${cabinet.name} (${cabinet.rows} rangées × ${cabinet.cols} colonnes).`;
                 return;
             }
             const isStorageRow = (cabinet.storage_rows || []).some((sr) => sr.row === d.row);
             if (isStorageRow) {
-                this._error = "That row is a bin or box, not grid slots — pick it from the zone list above.";
+                this._error = "Cette rangée est une zone vrac/caisse — sélectionnez-la directement.";
                 return;
             }
             // Stack behind whatever is already in the slot, up to the rack's depth,
@@ -6068,7 +6137,7 @@ let AddWineDialog = class AddWineDialog extends i {
             while (occupied.has(depth))
                 depth++;
             if (depth >= rackDepth) {
-                this._error = `Row ${d.row + 1}, column ${d.col + 1} is full (${occupied.size}/${rackDepth} deep).`;
+                this._error = `Rangée ${d.row + 1}, colonne ${d.col + 1} pleine (${occupied.size}/${rackDepth} prof.).`;
                 return;
             }
             this._wineData = { ...this._wineData, depth };
@@ -6126,10 +6195,10 @@ let AddWineDialog = class AddWineDialog extends i {
             ? zoneCabinet?.storage_rows.find((sr) => `storage-${sr.row}` === this._wineData.zone)
             : undefined;
         const posLabel = zoneRow
-            ? zoneRow.name || (zoneRow.type === "box" ? "Box" : "Bulk Bin")
+            ? zoneRow.name || (zoneRow.type === "box" ? "Caisse" : "Vrac")
             : this._wineData.row != null && this._wineData.col != null
-                ? `Row ${(this._wineData.row ?? 0) + 1}, Col ${(this._wineData.col ?? 0) + 1}`
-                : "Not specified";
+                ? `Rangée ${(this._wineData.row ?? 0) + 1}, Col. ${(this._wineData.col ?? 0) + 1}`
+                : "Non spécifié";
         return b `
       <div class="dialog-body">
         <div style="font-weight: 500; margin-bottom: 12px">Confirm & Add</div>
@@ -6522,6 +6591,117 @@ AddWineDialog.styles = [
 
       .pos-inputs .form-group {
         flex: 1;
+      }
+
+      .slot-picker-wrap {
+        margin-top: 12px;
+        padding: 10px;
+        border: 1px solid var(--wc-border);
+        border-radius: 10px;
+        background: var(--wc-bg);
+      }
+
+      .slot-picker-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        font-size: 0.8em;
+        color: var(--wc-text-secondary);
+        margin-bottom: 8px;
+      }
+
+      .slot-picker-selected-badge {
+        color: var(--wc-primary);
+        font-weight: 600;
+      }
+
+      .slot-picker-grid {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        overflow-x: auto;
+      }
+
+      .slot-picker-row {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+      }
+
+      .slot-picker-label {
+        width: 24px;
+        flex-shrink: 0;
+        font-size: 0.7em;
+        font-weight: 600;
+        color: var(--wc-text-secondary);
+        text-align: right;
+        padding-right: 4px;
+      }
+
+      .slot-picker-cells {
+        display: grid;
+        gap: 4px;
+        flex: 1;
+      }
+
+      .slot-picker-cell {
+        height: 26px;
+        min-width: 22px;
+        border-radius: 5px;
+        border: 1px dashed var(--wc-border);
+        background: transparent;
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 0.65em;
+        font-weight: 600;
+        color: #fff;
+        transition: transform 0.12s, border-color 0.12s, box-shadow 0.12s;
+        padding: 0;
+      }
+
+      .slot-picker-cell:hover:not(.full) {
+        border-color: var(--wc-primary);
+        border-style: solid;
+        transform: scale(1.06);
+      }
+
+      .slot-picker-cell.filled {
+        border-style: solid;
+        border-color: rgba(255, 255, 255, 0.25);
+      }
+
+      .slot-picker-cell.full {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
+
+      .slot-picker-cell.selected {
+        border: 2px solid var(--wc-primary);
+        box-shadow: 0 0 0 2px rgba(114, 47, 55, 0.35);
+        background: var(--wc-primary) !important;
+        color: #fff;
+        transform: scale(1.08);
+      }
+
+      .slot-picker-zone-bar {
+        flex: 1;
+        height: 24px;
+        border-radius: 5px;
+        border: 1px solid var(--wc-border);
+        background: rgba(114, 47, 55, 0.08);
+        color: var(--wc-text-secondary);
+        font-size: 0.72em;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+      }
+
+      .slot-picker-zone-bar:hover {
+        border-color: var(--wc-primary);
+        color: var(--wc-text);
       }
 
       .error-msg {
@@ -7475,7 +7655,8 @@ let RackSettingsDialog = RackSettingsDialog_1 = class RackSettingsDialog extends
 
           <!-- Visual grid preview -->
           <div class="grid-preview">
-            ${Array.from({ length: numRows }, (_, row) => {
+            ${Array.from({ length: numRows }, (_, i) => {
+            const row = numRows - 1 - i;
             const isStorage = this._isStorageRow(row);
             const sr = this._getStorageRow(row);
             const typeIcon = sr?.type === "box" ? "📦" : "◇";
@@ -7495,7 +7676,8 @@ let RackSettingsDialog = RackSettingsDialog_1 = class RackSettingsDialog extends
 
           <!-- Row list with type selectors -->
           <div class="row-list">
-            ${Array.from({ length: numRows }, (_, row) => {
+            ${Array.from({ length: numRows }, (_, i) => {
+            const row = numRows - 1 - i;
             const isStorage = this._isStorageRow(row);
             const sr = this._getStorageRow(row);
             const currentType = sr?.type || "slots";
@@ -14082,7 +14264,7 @@ let WineCellarCard = class WineCellarCard extends i {
               <div class="depth-panel open">
                 <div class="depth-panel-header">
                   <span class="depth-panel-title">
-                    Row ${(this._depthPanelRow ?? 0) + 1}, Col ${(this._depthPanelCol ?? 0) + 1}
+                    Rangée ${(this._depthPanelRow ?? 0) + 1}, Col. ${(this._depthPanelCol ?? 0) + 1}
                     <span class="depth-panel-subtitle">
                       ${this._depthPanelWines.length}/${this._depthPanelMaxDepth} deep
                     </span>

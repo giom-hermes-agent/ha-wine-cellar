@@ -2864,7 +2864,7 @@ export class WineCellarCard extends LitElement {
               <div class="depth-panel open">
                 <div class="depth-panel-header">
                   <span class="depth-panel-title">
-                    Row ${(this._depthPanelRow ?? 0) + 1}, Col ${(this._depthPanelCol ?? 0) + 1}
+                    Rangée ${(this._depthPanelRow ?? 0) + 1}, Col. ${(this._depthPanelCol ?? 0) + 1}
                     <span class="depth-panel-subtitle">
                       ${this._depthPanelWines.length}/${this._depthPanelMaxDepth} deep
                     </span>

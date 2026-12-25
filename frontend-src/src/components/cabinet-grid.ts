@@ -913,8 +913,8 @@ export class CabinetGrid extends LitElement {
               @dragleave=${(e: DragEvent) => this._onDragLeave(e)}
               @drop=${(e: DragEvent) => this._onDrop(e, row, col)}
               title=${frontWine
-                ? `${frontWine.name} (${frontWine.vintage || "NV"})${frontWine.rating ? ` ★${frontWine.rating}` : ""}${wineCount > 1 ? ` [${wineCount}/${cabinetDepth} deep]` : ""}`
-                : `Empty - Row ${row + 1}, Col ${col + 1}`}
+                ? `${frontWine.name} (${frontWine.vintage || "NV"})${frontWine.rating ? ` ★${frontWine.rating}` : ""}${wineCount > 1 ? ` [${wineCount}/${cabinetDepth} prof.]` : ""}`
+                : `Vide — Rangée ${row + 1}, Col. ${col + 1}`}
             >
               ${frontWine
                 ? html`
@@ -988,7 +988,7 @@ export class CabinetGrid extends LitElement {
         @drop=${(e: DragEvent) => this._onDrop(e, row, col)}
         title=${frontWine
           ? `${frontWine.name} (${frontWine.vintage || "NV"})${frontWine.rating ? ` ★${frontWine.rating}` : ""}${wineCount > 1 ? ` [${wineCount}/${cabinetDepth} deep]` : ""}`
-          : `Empty - Row ${row + 1}, Col ${col + 1}`}
+          : `Vide — Rangée ${row + 1}, Col. ${col + 1}`}
       >
         ${frontWine
           ? html`
@@ -1050,11 +1050,12 @@ export class CabinetGrid extends LitElement {
           title=${hasGridRows ? "Tap to view and reorder this rack" : ""}
         >${this.cabinet.name}</div>
         <div class="grid-inner">
-          ${Array.from({ length: rows }, (_, row) =>
-              storageRows.has(row)
+          ${Array.from({ length: rows }, (_, i) => {
+              const row = rows - 1 - i;
+              return storageRows.has(row)
                 ? this._renderStorageZone(row)
-                : this._renderGridRow(row, cols)
-            )
+                : this._renderGridRow(row, cols);
+            })
           }
         </div>
         ${this.cabinet.has_bottom_zone

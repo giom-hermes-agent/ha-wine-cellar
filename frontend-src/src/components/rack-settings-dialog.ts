@@ -897,7 +897,8 @@ export class RackSettingsDialog extends LitElement {
 
           <!-- Visual grid preview -->
           <div class="grid-preview">
-            ${Array.from({ length: numRows }, (_, row) => {
+            ${Array.from({ length: numRows }, (_, i) => {
+              const row = numRows - 1 - i;
               const isStorage = this._isStorageRow(row);
               const sr = this._getStorageRow(row);
               const typeIcon = sr?.type === "box" ? "📦" : "◇";
@@ -919,7 +920,8 @@ export class RackSettingsDialog extends LitElement {
 
           <!-- Row list with type selectors -->
           <div class="row-list">
-            ${Array.from({ length: numRows }, (_, row) => {
+            ${Array.from({ length: numRows }, (_, i) => {
+              const row = numRows - 1 - i;
               const isStorage = this._isStorageRow(row);
               const sr = this._getStorageRow(row);
               const currentType = sr?.type || "slots";
