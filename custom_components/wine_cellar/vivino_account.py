@@ -274,6 +274,8 @@ class VivinoAccountClient:
         self._cookie = _normalize_cookie(session_cookie)
         self._path = _cellar_path(cellar_url)
         self._version: str | None = None
+        self._component: str | None = None
+        self._deferred_keys: list[str] = []
         # Kept for compatibility with the shared sync/sensor code.
         self.alias: str = ""
         self.user_id: int | None = None
@@ -304,23 +306,63 @@ class VivinoAccountClient:
             )
         return self._session
 
-    def _headers(self, inertia: bool = False) -> dict[str, str]:
+    def _headers(
+        self,
+        inertia: bool = False,
+        partial_data: list[str] | None = None,
+    ) -> dict[str, str]:
         h = {**HEADERS, "Cookie": self._cookie}
         if inertia:
             h["X-Inertia"] = "true"
             h["X-Requested-With"] = "XMLHttpRequest"
             if self._version:
                 h["X-Inertia-Version"] = self._version
+            if partial_data and self._component:
+                h["X-Inertia-Partial-Component"] = self._component
+                h["X-Inertia-Partial-Data"] = ",".join(partial_data)
         return h
+
+    async def _fetch_inertia_json(
+        self,
+        url: str,
+        partial_data: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """Perform an Inertia XHR GET (full or partial reload) and return props."""
+        session = self._get_session()
+        async with session.get(
+            url,
+            headers=self._headers(inertia=True, partial_data=partial_data),
+            timeout=REQUEST_TIMEOUT,
+            allow_redirects=False,
+        ) as resp:
+            if resp.status in (301, 302, 303, 307, 308):
+                raise VivinoAuthError(
+                    "Vivino session expired mid-sync; paste a fresh cookie"
+                )
+            if resp.status != 200:
+                raise RuntimeError(
+                    f"Vivino cellar XHR returned HTTP {resp.status}"
+                )
+            text = await resp.text()
+        try:
+            data = json.loads(text)
+        except ValueError:
+            raise VivinoAuthError(
+                "Vivino returned a web page instead of cellar data; paste a "
+                "fresh session cookie"
+            )
+        props = data.get("props") if isinstance(data, dict) else None
+        return props if isinstance(props, dict) else {}
 
     async def _get_props(self, page: int) -> dict[str, Any]:
         """Fetch one page of cellar Inertia props.
 
         Page 1 is read from the cellar page's rendered HTML — its embedded
         ``#app data-page`` payload carries both the Inertia asset version and
-        the first page of wines. Later pages use the Inertia XHR protocol with
-        that version. A redirect to the login page (or an HTML body where JSON
-        was expected) means the session cookie is missing or expired.
+        either the first page of wines directly or Inertia v2 ``deferredProps``
+        (used by Vivino's cellar_v2). When deferred props are present and the
+        initial HTML has no wines, we immediately follow up with an Inertia
+        partial reload requesting those deferred props.
         """
         if not self._path:
             raise VivinoAuthError("No Vivino cellar URL configured")
@@ -359,15 +401,43 @@ class VivinoAccountClient:
                     "likely invalid or expired; paste a fresh one"
                 )
             self._version = page_obj.get("version")
+            self._component = page_obj.get("component")
+            deferred = page_obj.get("deferredProps")
+            deferred_keys: list[str] = []
+            if isinstance(deferred, dict):
+                for group_keys in deferred.values():
+                    if isinstance(group_keys, list):
+                        deferred_keys.extend(str(k) for k in group_keys)
+            self._deferred_keys = deferred_keys
             props = page_obj.get("props")
-            return props if isinstance(props, dict) else {}
+            props = dict(props) if isinstance(props, dict) else {}
+
+            # Inertia v2 (Vivino cellar_v2): wines live in deferredProps
+            if not _find_wine_array(props) and self._deferred_keys and self._component:
+                _LOGGER.info(
+                    "Vivino cellar_v2 deferredProps detected (%s); fetching partial reload",
+                    self._deferred_keys,
+                )
+                try:
+                    deferred_props = await self._fetch_inertia_json(
+                        f"{WWW_BASE}{self._path}",
+                        partial_data=self._deferred_keys,
+                    )
+                    props.update(deferred_props)
+                except Exception as err:
+                    _LOGGER.warning("Vivino deferredProps partial reload failed: %s", err)
+            return props
 
         # Pages 2+ via the Inertia XHR protocol
         url = f"{WWW_BASE}{self._path}?page={page}"
         for attempt in (1, 2):
             try:
                 async with session.get(
-                    url, headers=self._headers(inertia=True),
+                    url,
+                    headers=self._headers(
+                        inertia=True,
+                        partial_data=self._deferred_keys or None,
+                    ),
                     timeout=REQUEST_TIMEOUT, allow_redirects=False,
                 ) as resp:
                     if resp.status == 409 and attempt == 1:
@@ -413,6 +483,8 @@ class VivinoAccountClient:
         for page in range(1, MAX_PAGES + 1):
             props = await self._get_props(page)
             if page == 1:
+                debug["component"] = self._component
+                debug["deferred_keys"] = self._deferred_keys
                 debug["props_keys"] = list(props.keys()) if isinstance(props, dict) else []
                 summary: dict[str, Any] = {}
                 if isinstance(props, dict):
