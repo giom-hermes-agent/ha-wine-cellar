@@ -77,12 +77,12 @@ DEFAULT_AI_PROVIDER = "gemini"
 AI_PROVIDERS = ["gemini", "openai_compatible"]
 
 CONF_METADATA_LANGUAGE = "metadata_language"
-DEFAULT_METADATA_LANGUAGE = "en"
+DEFAULT_METADATA_LANGUAGE = "fr"
 SUPPORTED_METADATA_LANGUAGES = ["en", "fr", "de"]
 
 CONF_METADATA_CURRENCY = "metadata_currency"
-DEFAULT_METADATA_CURRENCY = "USD"
-SUPPORTED_METADATA_CURRENCIES = ["USD", "EUR", "GBP", "CHF"]
+DEFAULT_METADATA_CURRENCY = "EUR"
+SUPPORTED_METADATA_CURRENCIES = ["EUR", "USD", "GBP", "CHF"]
 
 # When Vivino finds no confident match, offer AI as a fallback instead of
 # applying automatically. "always" skips asking and just uses AI every time.

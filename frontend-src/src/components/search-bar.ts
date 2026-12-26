@@ -175,12 +175,12 @@ export class WineSearchBar extends LitElement {
 
   render() {
     const filters = [
-      { id: "all", label: "All" },
-      { id: "red", label: "Red" },
-      { id: "white", label: "White" },
+      { id: "all", label: "Tous" },
+      { id: "red", label: "Rouge" },
+      { id: "white", label: "Blanc" },
       { id: "rosé", label: "Rosé" },
-      { id: "sparkling", label: "Sparkling" },
-      { id: "dessert", label: "Dessert" },
+      { id: "sparkling", label: "Effervescent" },
+      { id: "dessert", label: "Liquoreux" },
     ];
 
     return html`
@@ -189,7 +189,7 @@ export class WineSearchBar extends LitElement {
           <span class="search-icon">🔍</span>
           <input
             type="search"
-            placeholder="Search wines..."
+            placeholder="Rechercher un vin..."
             enterkeyhint="search"
             autocomplete="off"
             autocorrect="off"
@@ -200,7 +200,7 @@ export class WineSearchBar extends LitElement {
           />
           ${this.value
             ? html`
-                <button class="search-clear" title="Clear search" aria-label="Clear search" @click=${this._clear}>
+                <button class="search-clear" title="Effacer" aria-label="Effacer" @click=${this._clear}>
                   ✕
                 </button>
               `

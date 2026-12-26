@@ -67,14 +67,15 @@ export class WineCellarCard extends LitElement {
   // vivino_id currently being pushed to Vivino (the write plus its
   // verification can take several seconds)
   @state() private _conflictResolving: string | null = null;
-  @state() private _metadataLanguage = "en";
-  @state() private _supportedLanguages: string[] = ["en", "fr", "de"];
-  @state() private _metadataCurrency = "USD";
-  @state() private _supportedCurrencies: string[] = ["USD", "EUR", "GBP", "CHF"];
+  @state() private _metadataLanguage = "fr";
+  @state() private _supportedLanguages: string[] = ["fr", "en", "de"];
+  @state() private _metadataCurrency = "EUR";
+  @state() private _supportedCurrencies: string[] = ["EUR", "USD", "GBP", "CHF"];
   @state() private _aiFallbackAlways = false;
   @state() private _showVivinoAiSettings = false;
   @state() private _showWineList = false;
   @state() private _showInventory = false;
+  @state() private _expandAllDepths = false;
   private _findingsCache: {
     wines: Wine[];
     cabinets: Cabinet[];
@@ -713,11 +714,19 @@ export class WineCellarCard extends LitElement {
     }, 2500);
   }
 
+  private _formatMoney(amount: number, showSign = false): string {
+    const sign = showSign && amount >= 0 ? "+" : "";
+    const formatted = Math.round(amount).toLocaleString("fr-FR");
+    if (this._metadataCurrency === "EUR") return `${sign}${formatted} €`;
+    if (this._metadataCurrency === "USD") return `${sign}$${formatted}`;
+    if (this._metadataCurrency === "GBP") return `${sign}£${formatted}`;
+    return `${sign}${formatted} ${this._metadataCurrency}`;
+  }
+
   // --- Copy/Paste wine ---
   private _onCellClick(e: CustomEvent) {
-    const { wine, wines = [], cabinet, row, col, wineCount = 0, cabinetDepth = 1 } = e.detail;
-    const hasRoom = wineCount < cabinetDepth;
-    const nextDepth = wineCount;
+    const { wine, cabinet, row, col, selectedDepth = 0 } = e.detail;
+    const slotOccupiedAtDepth = !!wine;
 
     // Picking the bottle for a pending Vivino removal takes precedence
     if (this._removalFocusVid && wine && this._removalHighlightIds.includes(wine.id)) {
@@ -725,27 +734,21 @@ export class WineCellarCard extends LitElement {
       return;
     }
 
-    // If we have a copied wine and cell has room, paste it
-    if (this._copiedWine && hasRoom) {
-      this._pasteWine(cabinet.id, row, col, nextDepth);
+    // If we have a copied wine and this exact depth slot is free, paste it
+    if (this._copiedWine && !slotOccupiedAtDepth) {
+      this._pasteWine(cabinet.id, row, col, selectedDepth);
       return;
     }
 
-    // If we're moving a wine and cell has room, place it here
-    if (this._movingWine && hasRoom) {
-      this._executeMoveWine(cabinet.id, row, col, "", nextDepth);
+    // If we're moving a wine and this exact depth slot is free, place it here
+    if (this._movingWine && !slotOccupiedAtDepth) {
+      this._executeMoveWine(cabinet.id, row, col, "", selectedDepth);
       return;
     }
 
-    // If we're placing a buy list item and cell has room, move it to cellar
-    if (this._movingBuyListItem && hasRoom) {
-      this._executeMoveTocellar(cabinet.id, row, col, "", nextDepth);
-      return;
-    }
-
-    // For deep cabinets (depth >= 2), open side panel instead of detail
-    if (cabinetDepth >= 2) {
-      this._openDepthPanel(cabinet, row, col, wines, cabinetDepth);
+    // If we're placing a buy list item and this exact depth slot is free, move it to cellar
+    if (this._movingBuyListItem && !slotOccupiedAtDepth) {
+      this._executeMoveTocellar(cabinet.id, row, col, "", selectedDepth);
       return;
     }
 
@@ -754,7 +757,7 @@ export class WineCellarCard extends LitElement {
       this._detailMode = "cellar";
       this._showDetail = true;
     } else {
-      this._addPreselect = { cabinet: cabinet.id, row, col, zone: "", depth: 0 };
+      this._addPreselect = { cabinet: cabinet.id, row, col, zone: "", depth: selectedDepth };
       this._showAddDialog = true;
     }
   }
@@ -2111,20 +2114,20 @@ export class WineCellarCard extends LitElement {
                 class="btn btn-primary"
                 style="font-size: 0.8em; padding: 5px 10px; background: #1565c0;"
                 @click=${this._batchAnalyzeWines}
-                title="Full AI analysis on all wines (disposition, ratings, price, description)"
+                title="Analyse IA complète sur tous les vins (apogée, notes, prix, description)"
                 ?disabled=${this._analyzing || this._batchVivino}
               >
-                ${this._analyzing ? "AI Scanning..." : "🤖 AI Batch Scan"}
+                ${this._analyzing ? "Analyse IA..." : "🤖 Analyse IA"}
               </button>
             ` : nothing}
             <button
               class="btn btn-primary"
               style="font-size: 0.8em; padding: 5px 10px; background: #8e24aa;"
               @click=${this._batchRefreshVivino}
-              title="Refresh all wines from Vivino (ratings, price, description)"
+              title="Actualiser tous les vins depuis Vivino (notes, prix, description)"
               ?disabled=${this._batchVivino || this._analyzing}
             >
-              ${this._batchVivino ? "Vivino Scanning..." : "🍇 Vivino Batch Scan"}
+              ${this._batchVivino ? "Maj Vivino..." : "🍇 Maj Vivino"}
             </button>
             ${this._hasVivinoAccount ? html`
               <button
@@ -2132,13 +2135,13 @@ export class WineCellarCard extends LitElement {
                 style="font-size: 0.8em; padding: 5px 10px; background: #b71c1c;"
                 @click=${this._syncVivino}
                 title=${this._vivinoSyncMode
-                  ? "Two-way sync: import from Vivino and push your Cork Dork changes back"
-                  : "Import your Vivino cellar and wishlist into Cork Dork (never writes to Vivino)"}
+                  ? "Synchronisation bidirectionnelle avec votre compte Vivino"
+                  : "Importer votre cave et wishlist Vivino"}
                 ?disabled=${this._vivinoSyncing || this._batchVivino || this._analyzing}
               >
                 ${this._vivinoSyncing
-                  ? (this._vivinoSyncMode ? "Vivino Syncing..." : "Vivino Importing...")
-                  : (this._vivinoSyncMode ? "🔄 Vivino Sync" : "⬇️ Vivino Import")}
+                  ? (this._vivinoSyncMode ? "Synchro..." : "Import...")
+                  : (this._vivinoSyncMode ? "🔄 Synchro Vivino" : "⬇️ Import Vivino")}
               </button>
             ` : nothing}
             ${this._hasGemini ? html`
@@ -2146,18 +2149,28 @@ export class WineCellarCard extends LitElement {
                 class="btn btn-primary"
                 style="font-size: 0.8em; padding: 5px 10px; background: #00695c;"
                 @click=${() => (this._showWineList = true)}
-                title="Scan a wine list or receipt for ratings and value"
+                title="Scanner une carte des vins ou un ticket"
               >
-                🍽️ Scan List
+                🍽️ Scanner carte
+              </button>
+            ` : nothing}
+            ${this._cabinets.some((c) => (c.depth || 1) > 1) ? html`
+              <button
+                class="btn ${this._expandAllDepths ? "btn-primary" : "btn-outline"}"
+                style="font-size: 0.8em; padding: 5px 10px;"
+                @click=${() => (this._expandAllDepths = !this._expandAllDepths)}
+                title="Afficher Avant et Arrière comme deux grilles indépendantes sur toutes les clayettes"
+              >
+                ${this._expandAllDepths ? "⊟ Vue simple" : "⊞ Voir Avant+Arrière"}
               </button>
             ` : nothing}
             <button
               class="btn btn-primary"
               style="font-size: 0.8em; padding: 5px 10px; background: #37474f;"
               @click=${() => (this._showInventory = true)}
-              title="Browse full cellar inventory"
+              title="Parcourir l'inventaire complet de la cave"
             >
-              📦 Inventory
+              📦 Inventaire
             </button>
             <button
               class="btn btn-primary"
@@ -2166,7 +2179,7 @@ export class WineCellarCard extends LitElement {
                 this._showAddDialog = true;
               }}
             >
-              + Add Wine
+              + Ajouter un vin
             </button>
           </div>
         </div>
@@ -2175,8 +2188,8 @@ export class WineCellarCard extends LitElement {
         ${this._copiedWine
           ? html`
               <div class="copy-banner">
-                <span>📋 Copying "${this._copiedWine.name}" — tap empty cells or bulk/box zones to place copies</span>
-                <button @click=${() => (this._copiedWine = null)}>✕ Done</button>
+                <span>📋 Copie de « ${this._copiedWine.name} » — cliquez sur les cases vides pour placer des copies</span>
+                <button @click=${() => (this._copiedWine = null)}>✕ Terminer</button>
               </div>
             `
           : nothing}
@@ -2185,8 +2198,8 @@ export class WineCellarCard extends LitElement {
         ${this._movingWine
           ? html`
               <div class="copy-banner">
-                <span>📦 Moving "${this._movingWine.name}" — tap a cell to place it</span>
-                <button @click=${() => (this._movingWine = null)}>✕ Cancel</button>
+                <span>📦 Déplacement de « ${this._movingWine.name} » — cliquez sur une case libre</span>
+                <button @click=${() => (this._movingWine = null)}>✕ Annuler</button>
               </div>
             `
           : nothing}
@@ -2195,8 +2208,8 @@ export class WineCellarCard extends LitElement {
         ${this._movingBuyListItem
           ? html`
               <div class="buy-list-banner">
-                <span>🛒 Placing "${this._movingBuyListItem.name}" — tap a cell in your cellar</span>
-                <button @click=${() => (this._movingBuyListItem = null)}>✕ Cancel</button>
+                <span>🛒 Placement de « ${this._movingBuyListItem.name} » — cliquez sur une case de la cave</span>
+                <button @click=${() => (this._movingBuyListItem = null)}>✕ Annuler</button>
               </div>
             `
           : nothing}
@@ -2207,35 +2220,35 @@ export class WineCellarCard extends LitElement {
               <div class="stats-bar">
                 <div class="stat">
                   <span class="stat-value">${this._stats.total_bottles}</span>
-                  bottles
+                  bouteilles
                 </div>
                 <div class="stat">
                   <span class="stat-value">${this._stats.total_capacity}</span>
-                  capacity
+                  capacité
                 </div>
                 <div class="stat">
                   <span class="stat-value">${this._stats.available_slots}</span>
-                  available
+                  libres
                 </div>
                 ${this._arrangementFindings.length
                   ? html`
                       <div
                         class="stat stat-action"
-                        title="Suggestions read from where your bottles already are"
+                        title="Suggestions de rangement basées sur vos bouteilles"
                         @click=${() => (this._showArrangement = true)}
                       >
                         <span class="stat-value">🧹 ${this._arrangementFindings.length}</span>
-                        ${this._arrangementFindings.length === 1 ? "tidy-up" : "tidy-ups"}
+                        ${this._arrangementFindings.length === 1 ? "rangement" : "rangements"}
                       </div>
                     `
                   : nothing}
                 ${this._stats.total_value
                   ? html`
                       <div class="stat">
-                        <span class="stat-value">${this._metadataCurrency} ${this._stats.total_value.toLocaleString()}</span>
-                        value
+                        <span class="stat-value">${this._formatMoney(this._stats.total_value)}</span>
+                        valeur
                         ${this._stats.total_cost
-                          ? html`<span style="font-size:0.75em;color:${this._stats.total_value - this._stats.total_cost >= 0 ? '#2e7d32' : '#c62828'}">${this._stats.total_value - this._stats.total_cost >= 0 ? '+' : ''}${this._metadataCurrency} ${(this._stats.total_value - this._stats.total_cost).toLocaleString(undefined, {minimumFractionDigits: 0, maximumFractionDigits: 0})}</span>`
+                          ? html`<span style="font-size:0.75em;color:${this._stats.total_value - this._stats.total_cost >= 0 ? '#2e7d32' : '#c62828'}">${this._formatMoney(this._stats.total_value - this._stats.total_cost, true)}</span>`
                           : nothing}
                       </div>
                     `
@@ -2250,7 +2263,7 @@ export class WineCellarCard extends LitElement {
             class="tab ${this._activeTab === "all" ? "active" : ""}"
             @click=${() => (this._activeTab = "all")}
           >
-            All Sections
+            Toutes les clayettes
           </button>
           ${this._cabinets.map(
             (cab) => html`
@@ -2270,7 +2283,7 @@ export class WineCellarCard extends LitElement {
                   @click=${() => (this._activeTab = "unassigned")}
                   style="${this._activeTab !== "unassigned" ? "border-color: #e65100; color: #e65100;" : ""}"
                 >
-                  Unassigned (${unassignedWines.length})
+                  À ranger (${unassignedWines.length})
                 </button>
               `
             : nothing}
@@ -2279,19 +2292,19 @@ export class WineCellarCard extends LitElement {
             @click=${() => (this._activeTab = "buy-list")}
             style="${this._activeTab === "buy-list" ? "border-color: #e65100; color: #e65100;" : ""}"
           >
-            Buy List (${this._buyList.length})
+            Liste d'achats (${this._buyList.length})
           </button>
           <button
             class="tab manage-racks-btn"
             @click=${() => (this._showRackSettings = true)}
           >
-            Manage Racks
+            Gérer les clayettes
           </button>
           <button
             class="tab settings-tab-btn"
             @click=${() => (this._showVivinoAiSettings = true)}
           >
-            ⚙️ Vivino/AI Settings
+            ⚙️ Réglages Vivino/IA
           </button>
         </div>
 
@@ -2371,6 +2384,7 @@ export class WineCellarCard extends LitElement {
                           .wines=${this._getCabinetWines(cab.id)}
                           .highlightWineId=${this._highlightWineId}
                           .removalHighlightIds=${this._removalHighlightIds}
+                          .expandAllDepths=${this._expandAllDepths}
                           @cell-click=${this._onCellClick}
                           @zone-click=${this._onZoneClick}
                           @zone-container-click=${this._onZoneContainerClick}
@@ -2392,6 +2406,7 @@ export class WineCellarCard extends LitElement {
                             .wines=${this._getCabinetWines(cab.id)}
                             .highlightWineId=${this._highlightWineId}
                             .removalHighlightIds=${this._removalHighlightIds}
+                            .expandAllDepths=${this._expandAllDepths}
                             @cell-click=${this._onCellClick}
                             @zone-click=${this._onZoneClick}
                             @zone-container-click=${this._onZoneContainerClick}

@@ -13,8 +13,11 @@ export class CabinetGrid extends LitElement {
   // Candidates for a pending Vivino removal: every listed bottle gets an
   // orange ring so the user can see which ones may be the removed bottle.
   @property({ attribute: false }) removalHighlightIds: string[] = [];
+  // Global toggle from parent card to expand all depths side-by-side
+  @property({ type: Boolean }) expandAllDepths = false;
 
   @state() private _dragOverCell: string | null = null;
+  @state() private _depthView: number | "all" = 0;
 
   static styles = [
     sharedStyles,
@@ -31,13 +34,77 @@ export class CabinetGrid extends LitElement {
           0 4px 12px rgba(0, 0, 0, 0.2);
       }
 
+      .cabinet-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        margin-bottom: 4px;
+      }
+
       .cabinet-name {
-        text-align: center;
+        text-align: left;
         color: #f5e6ca;
         font-size: 0.8em;
         font-weight: 600;
-        padding: 4px 0;
+        padding: 4px 6px;
         text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .depth-toggle {
+        display: inline-flex;
+        align-items: center;
+        background: rgba(0, 0, 0, 0.35);
+        border-radius: 6px;
+        padding: 2px;
+        gap: 2px;
+        flex-shrink: 0;
+      }
+
+      .depth-toggle-btn {
+        border: none;
+        background: transparent;
+        color: rgba(245, 230, 202, 0.78);
+        font-size: 0.65em;
+        font-weight: 600;
+        padding: 3px 6px;
+        border-radius: 4px;
+        cursor: pointer;
+        line-height: 1.1;
+        transition: background 0.15s, color 0.15s;
+      }
+
+      .depth-toggle-btn:hover {
+        color: #fff;
+        background: rgba(255, 255, 255, 0.12);
+      }
+
+      .depth-toggle-btn.active {
+        background: #f5e6ca;
+        color: #2b1d0e;
+      }
+
+      .depth-section-label {
+        font-size: 0.68em;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: rgba(245, 230, 202, 0.78);
+        padding: 4px 4px 2px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+
+      .depth-divider {
+        height: 1px;
+        background: rgba(245, 230, 202, 0.18);
+        margin: 6px 2px 4px;
       }
 
       .cabinet-name.clickable {
@@ -592,7 +659,15 @@ export class CabinetGrid extends LitElement {
       .sort((a, b) => (a.depth || 0) - (b.depth || 0));
   }
 
-  private _onCellClick(row: number, col: number, wine?: Wine, wineCount = 0, cabinetDepth = 1, wines: Wine[] = []) {
+  private _onCellClick(
+    row: number,
+    col: number,
+    wine?: Wine,
+    wineCount = 0,
+    cabinetDepth = 1,
+    wines: Wine[] = [],
+    selectedDepth = 0
+  ) {
     this.dispatchEvent(
       new CustomEvent("cell-click", {
         detail: {
@@ -603,6 +678,7 @@ export class CabinetGrid extends LitElement {
           wines,
           wineCount,
           cabinetDepth,
+          selectedDepth,
         },
         bubbles: true,
         composed: true,
@@ -709,7 +785,14 @@ export class CabinetGrid extends LitElement {
     this._dragOverCell = null;
   }
 
-  private _onDrop(e: DragEvent, targetRow?: number, targetCol?: number, targetZone?: string, targetWine?: Wine) {
+  private _onDrop(
+    e: DragEvent,
+    targetRow?: number,
+    targetCol?: number,
+    targetZone?: string,
+    targetWine?: Wine,
+    explicitTargetDepth?: number
+  ) {
     e.preventDefault();
     this._dragOverCell = null;
     if (!e.dataTransfer) return;
@@ -763,7 +846,12 @@ export class CabinetGrid extends LitElement {
           // card can insert relative to it instead of treating it as a
           // same-zone no-op.
           targetWineId: effectiveTargetWine?.id ?? null,
-          targetDepth: effectiveTargetWine ? (effectiveTargetWine.depth ?? 0) : null,
+          targetDepth:
+            explicitTargetDepth !== undefined
+              ? explicitTargetDepth
+              : effectiveTargetWine
+                ? (effectiveTargetWine.depth ?? 0)
+                : null,
           insertBefore,
         },
         bubbles: true,
@@ -874,55 +962,54 @@ export class CabinetGrid extends LitElement {
     `;
   }
 
-  private _renderGridRow(row: number, cols: number) {
+  private _renderGridRow(row: number, cols: number, targetDepth = 0) {
     const cabinetDepth = (this.cabinet as any).depth || 1;
+    const depthTag = cabinetDepth > 1 ? (targetDepth === 0 ? "Avant" : targetDepth === 1 ? "Arrière" : `Prof. ${targetDepth + 1}`) : "";
     return html`
       <div class="row">
         ${Array.from({ length: cols }, (_, col) => {
           const wines = this._getWinesAt(row, col);
           const wineCount = wines.length;
-          const frontWine = wines.length > 0
-            ? wines.sort((a, b) => (a.depth || 0) - (b.depth || 0))[0]
-            : undefined;
-          const bgColor = frontWine
-            ? WINE_TYPE_COLORS[frontWine.type as WineType] || WINE_TYPE_COLORS.red
+          const cellWine = wines.find((w) => (w.depth || 0) === targetDepth);
+          const bgColor = cellWine
+            ? WINE_TYPE_COLORS[cellWine.type as WineType] || WINE_TYPE_COLORS.red
             : "transparent";
-          const disp = frontWine?.disposition || "";
+          const disp = cellWine?.disposition || "";
           const dispClass = disp === "D" ? "drink" : disp === "H" ? "hold" : disp === "P" ? "past" : "";
-          const ratingDisplay = frontWine?.rating ? frontWine.rating.toFixed(1) : "";
-          const ringColor = frontWine ? this._brightenColor(bgColor) : "";
-          const cellKey = `${row}-${col}`;
+          const ratingDisplay = cellWine?.rating ? cellWine.rating.toFixed(1) : "";
+          const ringColor = cellWine ? this._brightenColor(bgColor) : "";
+          const cellKey = `${row}-${col}-${targetDepth}`;
           const isDragOver = this._dragOverCell === cellKey;
           const isHighlighted =
-            !!this.highlightWineId && wines.some((w) => w.id === this.highlightWineId);
+            !!this.highlightWineId && cellWine?.id === this.highlightWineId;
           const isRemovalCandidate =
             this.removalHighlightIds.length > 0 &&
-            wines.some((w) => this.removalHighlightIds.includes(w.id));
+            !!cellWine &&
+            this.removalHighlightIds.includes(cellWine.id);
           return html`
             <div
-              class="cell ${frontWine ? "filled" : "empty"} ${isDragOver ? "drag-over" : ""} ${isHighlighted ? "locate-highlight" : ""} ${isRemovalCandidate ? "removal-highlight" : ""}"
-              style=${frontWine ? `background: ${bgColor}; --bottle-type-color: ${ringColor}` : ""}
-              draggable=${frontWine ? "true" : "false"}
-              @click=${() => this._onCellClick(row, col, frontWine, wineCount, cabinetDepth, wines)}
-              @touchstart=${frontWine ? () => this._onTouchStart(frontWine) : nothing}
-              @touchend=${frontWine ? () => this._onTouchEnd() : nothing}
-              @touchmove=${frontWine ? () => this._onTouchMove() : nothing}
-              @dragstart=${frontWine ? (e: DragEvent) => this._onDragStart(e, frontWine, row, col) : nothing}
-              @dragend=${frontWine ? (e: DragEvent) => this._onDragEnd(e) : nothing}
+              class="cell ${cellWine ? "filled" : "empty"} ${isDragOver ? "drag-over" : ""} ${isHighlighted ? "locate-highlight" : ""} ${isRemovalCandidate ? "removal-highlight" : ""}"
+              style=${cellWine ? `background: ${bgColor}; --bottle-type-color: ${ringColor}` : ""}
+              draggable=${cellWine ? "true" : "false"}
+              @click=${() => this._onCellClick(row, col, cellWine, wineCount, cabinetDepth, wines, targetDepth)}
+              @touchstart=${cellWine ? () => this._onTouchStart(cellWine) : nothing}
+              @touchend=${cellWine ? () => this._onTouchEnd() : nothing}
+              @touchmove=${cellWine ? () => this._onTouchMove() : nothing}
+              @dragstart=${cellWine ? (e: DragEvent) => this._onDragStart(e, cellWine, row, col) : nothing}
+              @dragend=${cellWine ? (e: DragEvent) => this._onDragEnd(e) : nothing}
               @dragover=${(e: DragEvent) => this._onDragOver(e, cellKey)}
               @dragleave=${(e: DragEvent) => this._onDragLeave(e)}
-              @drop=${(e: DragEvent) => this._onDrop(e, row, col)}
-              title=${frontWine
-                ? `${frontWine.name} (${frontWine.vintage || "NV"})${frontWine.rating ? ` ★${frontWine.rating}` : ""}${wineCount > 1 ? ` [${wineCount}/${cabinetDepth} prof.]` : ""}`
-                : `Vide — Rangée ${row + 1}, Col. ${col + 1}`}
+              @drop=${(e: DragEvent) => this._onDrop(e, row, col, undefined, undefined, targetDepth)}
+              title=${cellWine
+                ? `${cellWine.name} (${cellWine.vintage || "NV"})${cellWine.rating ? ` ★${cellWine.rating}` : ""}${depthTag ? ` · ${depthTag}` : ""}`
+                : `Vide — Rangée ${row + 1}, Col. ${col + 1}${depthTag ? ` (${depthTag})` : ""}`}
             >
-              ${frontWine
+              ${cellWine
                 ? html`
-                    ${frontWine.image_url ? html`<img class="wine-thumb" src="${frontWine.image_url}" alt="" />` : nothing}
-                    <span class="bottle-label">${frontWine.vintage || "NV"}</span>
+                    ${cellWine.image_url ? html`<img class="wine-thumb" src="${cellWine.image_url}" alt="" />` : nothing}
+                    <span class="bottle-label">${cellWine.vintage || "NV"}</span>
                     ${dispClass ? html`<span class="disposition ${dispClass}">${disp}</span>` : nothing}
                     ${ratingDisplay ? html`<span class="rating-badge">★${ratingDisplay}</span>` : nothing}
-                    ${wineCount > 1 ? html`<span class="depth-badge">${wineCount}</span>` : nothing}
                     ${cabinetDepth >= 2
                       ? html`
                           <span class="depth-dots">
@@ -940,12 +1027,19 @@ export class CabinetGrid extends LitElement {
                         `
                       : nothing}
                   `
-                : cabinetDepth >= 2 && wineCount === 0
+                : cabinetDepth >= 2 && wineCount > 0
                   ? html`
                       <span class="depth-dots">
-                        ${Array.from({ length: cabinetDepth }, () =>
-                          html`<span class="depth-dot empty"></span>`
-                        )}
+                        ${Array.from({ length: cabinetDepth }, (_, d) => {
+                          const wineAtDepth = wines.find((w) => (w.depth || 0) === d);
+                          const dotColor = wineAtDepth
+                            ? WINE_TYPE_COLORS[wineAtDepth.type as WineType] || WINE_TYPE_COLORS.red
+                            : "";
+                          return html`<span
+                            class="depth-dot ${wineAtDepth ? "" : "empty"}"
+                            style=${wineAtDepth ? `background: ${dotColor}` : ""}
+                          ></span>`;
+                        })}
                       </span>
                     `
                   : nothing}
@@ -1039,24 +1133,85 @@ export class CabinetGrid extends LitElement {
 
   render() {
     const { rows, cols } = this.cabinet;
+    const cabinetDepth = (this.cabinet as any).depth || 1;
     const storageRows = this._getStorageRowSet();
     const hasGridRows = Array.from({ length: rows }, (_, row) => row).some((row) => !storageRows.has(row));
+    const effectiveDepthView: number | "all" =
+      cabinetDepth > 1 ? (this.expandAllDepths ? "all" : this._depthView) : 0;
+
+    const depthLabel = (d: number) =>
+      cabinetDepth === 2 ? (d === 0 ? "Avant" : "Arrière") : `P${d + 1}`;
+    const depthFullLabel = (d: number) =>
+      cabinetDepth === 2 ? (d === 0 ? "Avant (devant)" : "Arrière (fond)") : `Profondeur ${d + 1}`;
+
+    const countAtDepth = (d: number) =>
+      this.wines.filter((w) => !w.zone && w.row != null && (w.depth || 0) === d).length;
 
     return html`
       <div class="cabinet">
-        <div
-          class="cabinet-name ${hasGridRows ? "clickable" : ""}"
-          @click=${hasGridRows ? () => this._onRackClick() : nothing}
-          title=${hasGridRows ? "Tap to view and reorder this rack" : ""}
-        >${this.cabinet.name}</div>
+        <div class="cabinet-header">
+          <div
+            class="cabinet-name ${hasGridRows ? "clickable" : ""}"
+            @click=${hasGridRows ? () => this._onRackClick() : nothing}
+            title=${hasGridRows ? "Cliquer pour voir et réorganiser cette clayette" : ""}
+          >${this.cabinet.name}</div>
+          ${cabinetDepth > 1 && hasGridRows
+            ? html`
+                <div class="depth-toggle" @click=${(e: Event) => e.stopPropagation()}>
+                  ${Array.from({ length: cabinetDepth }, (_, d) => {
+                    const cnt = countAtDepth(d);
+                    const active = effectiveDepthView === d;
+                    return html`
+                      <button
+                        type="button"
+                        class="depth-toggle-btn ${active ? "active" : ""}"
+                        title="Afficher ${depthFullLabel(d)}"
+                        @click=${() => {
+                          this._depthView = d;
+                        }}
+                      >
+                        ${depthLabel(d)}${cnt > 0 ? ` (${cnt})` : ""}
+                      </button>
+                    `;
+                  })}
+                  <button
+                    type="button"
+                    class="depth-toggle-btn ${effectiveDepthView === "all" ? "active" : ""}"
+                    title="Afficher toutes les profondeurs en même temps"
+                    @click=${() => {
+                      this._depthView = this._depthView === "all" ? 0 : "all";
+                    }}
+                  >
+                    Tout
+                  </button>
+                </div>
+              `
+            : nothing}
+        </div>
         <div class="grid-inner">
-          ${Array.from({ length: rows }, (_, i) => {
-              const row = rows - 1 - i;
-              return storageRows.has(row)
-                ? this._renderStorageZone(row)
-                : this._renderGridRow(row, cols);
-            })
-          }
+          ${effectiveDepthView === "all" && cabinetDepth > 1 && hasGridRows
+            ? html`
+                ${Array.from({ length: cabinetDepth }, (_, d) => html`
+                  ${d > 0 ? html`<div class="depth-divider"></div>` : nothing}
+                  <div class="depth-section-label">
+                    <span>${depthFullLabel(d)}</span>
+                    <span>${countAtDepth(d)} bout.</span>
+                  </div>
+                  ${Array.from({ length: rows }, (_, i) => {
+                    const row = rows - 1 - i;
+                    if (storageRows.has(row)) {
+                      return d === 0 ? this._renderStorageZone(row) : nothing;
+                    }
+                    return this._renderGridRow(row, cols, d);
+                  })}
+                `)}
+              `
+            : Array.from({ length: rows }, (_, i) => {
+                const row = rows - 1 - i;
+                return storageRows.has(row)
+                  ? this._renderStorageZone(row)
+                  : this._renderGridRow(row, cols, typeof effectiveDepthView === "number" ? effectiveDepthView : 0);
+              })}
         </div>
         ${this.cabinet.has_bottom_zone
           ? html`

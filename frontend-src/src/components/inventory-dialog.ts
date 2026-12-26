@@ -54,7 +54,7 @@ export class InventoryDialog extends LitElement {
   @property({ attribute: false }) wines: Wine[] = [];
   @property({ attribute: false }) cabinets: Cabinet[] = [];
   @property({ type: Boolean }) hasGemini = false;
-  @property({ type: String }) currency = "USD";
+  @property({ type: String }) currency = "EUR";
 
   @state() private _searchQuery = "";
   @state() private _typeFilter = DEFAULT_FILTERS.typeFilter;

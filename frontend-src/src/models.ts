@@ -182,11 +182,11 @@ export const WINE_TYPE_COLORS: Record<WineType, string> = {
 };
 
 export const WINE_TYPE_LABELS: Record<WineType, string> = {
-  red: "Red",
-  white: "White",
+  red: "Rouge",
+  white: "Blanc",
   rosé: "Rosé",
-  sparkling: "Sparkling",
-  dessert: "Dessert",
+  sparkling: "Effervescent",
+  dessert: "Liquoreux",
 };
 
 // Every physical (row, col) grid slot in a cabinet, in display order,
@@ -213,19 +213,18 @@ export interface WineLocation {
 // rack's linear slot number when it's in a grid cell.
 export function getWineLocation(wine: Wine, cabinets: Cabinet[]): WineLocation {
   const cabinet = wine.cabinet_id ? cabinets.find((c) => c.id === wine.cabinet_id) || null : null;
-  if (!cabinet) return { text: "Unassigned", cabinet: null, zone: "", storageRow: null };
+  if (!cabinet) return { text: "À ranger", cabinet: null, zone: "", storageRow: null };
 
   if (wine.row !== null && wine.col !== null) {
-    const slotIdx = getRackSlots(cabinet).findIndex((s) => s.row === wine.row && s.col === wine.col);
-    const slotLabel = slotIdx >= 0 ? `Slot ${slotIdx + 1}` : `R${wine.row + 1}C${wine.col + 1}`;
-    return { text: `${cabinet.name} · ${slotLabel}`, cabinet, zone: "", storageRow: null };
+    const depthLabel = (cabinet.depth || 1) > 1 ? ((wine.depth || 0) === 0 ? " · Avant" : (wine.depth || 0) === 1 ? " · Arrière" : ` · Prof. ${(wine.depth || 0) + 1}`) : "";
+    return { text: `${cabinet.name} · R${wine.row + 1} C${wine.col + 1}${depthLabel}`, cabinet, zone: "", storageRow: null };
   }
 
   if (wine.zone && wine.zone !== "bottom") {
     const rowIdx = parseInt(wine.zone.replace("storage-", ""), 10);
     const storageRow = (cabinet.storage_rows || []).find((sr) => sr.row === rowIdx) || null;
-    const zoneName = storageRow?.name || "Storage";
-    return { text: `${cabinet.name} · ${zoneName} · Slot ${(wine.depth || 0) + 1}`, cabinet, zone: wine.zone, storageRow };
+    const zoneName = storageRow?.name || "Stockage";
+    return { text: `${cabinet.name} · ${zoneName}`, cabinet, zone: wine.zone, storageRow };
   }
 
   if (wine.zone === "bottom") {

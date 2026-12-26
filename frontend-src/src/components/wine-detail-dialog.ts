@@ -33,7 +33,7 @@ export class WineDetailDialog extends LitElement {
   @state() private _aiFallbackReason: "no_match" | "no_price" | null = null;
   @property({ type: Boolean }) hasGemini = false;
   @property({ type: Boolean }) aiFallbackAlways = false;
-  @property({ type: String }) currency = "USD";
+  @property({ type: String }) currency = "EUR";
 
   static styles = [
     sharedStyles,

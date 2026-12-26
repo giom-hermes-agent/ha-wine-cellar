@@ -754,11 +754,11 @@ const WINE_TYPE_COLORS = {
     dessert: "#DAA520",
 };
 const WINE_TYPE_LABELS = {
-    red: "Red",
-    white: "White",
+    red: "Rouge",
+    white: "Blanc",
     rosé: "Rosé",
-    sparkling: "Sparkling",
-    dessert: "Dessert",
+    sparkling: "Effervescent",
+    dessert: "Liquoreux",
 };
 // Every physical (row, col) grid slot in a cabinet, in display order,
 // skipping rows configured as bulk/box storage zones.
@@ -779,17 +779,16 @@ function getRackSlots(cabinet) {
 function getWineLocation(wine, cabinets) {
     const cabinet = wine.cabinet_id ? cabinets.find((c) => c.id === wine.cabinet_id) || null : null;
     if (!cabinet)
-        return { text: "Unassigned", cabinet: null, zone: "", storageRow: null };
+        return { text: "À ranger", cabinet: null, zone: "", storageRow: null };
     if (wine.row !== null && wine.col !== null) {
-        const slotIdx = getRackSlots(cabinet).findIndex((s) => s.row === wine.row && s.col === wine.col);
-        const slotLabel = slotIdx >= 0 ? `Slot ${slotIdx + 1}` : `R${wine.row + 1}C${wine.col + 1}`;
-        return { text: `${cabinet.name} · ${slotLabel}`, cabinet, zone: "", storageRow: null };
+        const depthLabel = (cabinet.depth || 1) > 1 ? ((wine.depth || 0) === 0 ? " · Avant" : (wine.depth || 0) === 1 ? " · Arrière" : ` · Prof. ${(wine.depth || 0) + 1}`) : "";
+        return { text: `${cabinet.name} · R${wine.row + 1} C${wine.col + 1}${depthLabel}`, cabinet, zone: "", storageRow: null };
     }
     if (wine.zone && wine.zone !== "bottom") {
         const rowIdx = parseInt(wine.zone.replace("storage-", ""), 10);
         const storageRow = (cabinet.storage_rows || []).find((sr) => sr.row === rowIdx) || null;
-        const zoneName = storageRow?.name || "Storage";
-        return { text: `${cabinet.name} · ${zoneName} · Slot ${(wine.depth || 0) + 1}`, cabinet, zone: wine.zone, storageRow };
+        const zoneName = storageRow?.name || "Stockage";
+        return { text: `${cabinet.name} · ${zoneName}`, cabinet, zone: wine.zone, storageRow };
     }
     if (wine.zone === "bottom") {
         return { text: `${cabinet.name} · ${cabinet.bottom_zone_name || "Storage"}`, cabinet, zone: "bottom", storageRow: null };
@@ -1790,7 +1789,10 @@ let CabinetGrid = class CabinetGrid extends i {
         // Candidates for a pending Vivino removal: every listed bottle gets an
         // orange ring so the user can see which ones may be the removed bottle.
         this.removalHighlightIds = [];
+        // Global toggle from parent card to expand all depths side-by-side
+        this.expandAllDepths = false;
         this._dragOverCell = null;
+        this._depthView = 0;
         // --- Long press (mobile move) ---
         this._longPressTimer = null;
     }
@@ -1816,7 +1818,7 @@ let CabinetGrid = class CabinetGrid extends i {
             .filter((w) => w.cabinet_id === this.cabinet.id && w.zone === `storage-${row}`)
             .sort((a, b) => (a.depth || 0) - (b.depth || 0));
     }
-    _onCellClick(row, col, wine, wineCount = 0, cabinetDepth = 1, wines = []) {
+    _onCellClick(row, col, wine, wineCount = 0, cabinetDepth = 1, wines = [], selectedDepth = 0) {
         this.dispatchEvent(new CustomEvent("cell-click", {
             detail: {
                 cabinet: this.cabinet,
@@ -1826,6 +1828,7 @@ let CabinetGrid = class CabinetGrid extends i {
                 wines,
                 wineCount,
                 cabinetDepth,
+                selectedDepth,
             },
             bubbles: true,
             composed: true,
@@ -1913,7 +1916,7 @@ let CabinetGrid = class CabinetGrid extends i {
     _onDragLeave(_e) {
         this._dragOverCell = null;
     }
-    _onDrop(e, targetRow, targetCol, targetZone, targetWine) {
+    _onDrop(e, targetRow, targetCol, targetZone, targetWine, explicitTargetDepth) {
         e.preventDefault();
         this._dragOverCell = null;
         if (!e.dataTransfer)
@@ -1968,7 +1971,11 @@ let CabinetGrid = class CabinetGrid extends i {
                     // card can insert relative to it instead of treating it as a
                     // same-zone no-op.
                     targetWineId: effectiveTargetWine?.id ?? null,
-                    targetDepth: effectiveTargetWine ? (effectiveTargetWine.depth ?? 0) : null,
+                    targetDepth: explicitTargetDepth !== undefined
+                        ? explicitTargetDepth
+                        : effectiveTargetWine
+                            ? (effectiveTargetWine.depth ?? 0)
+                            : null,
                     insertBefore,
                 },
                 bubbles: true,
@@ -2072,53 +2079,52 @@ let CabinetGrid = class CabinetGrid extends i {
       </div>
     `;
     }
-    _renderGridRow(row, cols) {
+    _renderGridRow(row, cols, targetDepth = 0) {
         const cabinetDepth = this.cabinet.depth || 1;
+        const depthTag = cabinetDepth > 1 ? (targetDepth === 0 ? "Avant" : targetDepth === 1 ? "Arrière" : `Prof. ${targetDepth + 1}`) : "";
         return b `
       <div class="row">
         ${Array.from({ length: cols }, (_, col) => {
             const wines = this._getWinesAt(row, col);
             const wineCount = wines.length;
-            const frontWine = wines.length > 0
-                ? wines.sort((a, b) => (a.depth || 0) - (b.depth || 0))[0]
-                : undefined;
-            const bgColor = frontWine
-                ? WINE_TYPE_COLORS[frontWine.type] || WINE_TYPE_COLORS.red
+            const cellWine = wines.find((w) => (w.depth || 0) === targetDepth);
+            const bgColor = cellWine
+                ? WINE_TYPE_COLORS[cellWine.type] || WINE_TYPE_COLORS.red
                 : "transparent";
-            const disp = frontWine?.disposition || "";
+            const disp = cellWine?.disposition || "";
             const dispClass = disp === "D" ? "drink" : disp === "H" ? "hold" : disp === "P" ? "past" : "";
-            const ratingDisplay = frontWine?.rating ? frontWine.rating.toFixed(1) : "";
-            const ringColor = frontWine ? this._brightenColor(bgColor) : "";
-            const cellKey = `${row}-${col}`;
+            const ratingDisplay = cellWine?.rating ? cellWine.rating.toFixed(1) : "";
+            const ringColor = cellWine ? this._brightenColor(bgColor) : "";
+            const cellKey = `${row}-${col}-${targetDepth}`;
             const isDragOver = this._dragOverCell === cellKey;
-            const isHighlighted = !!this.highlightWineId && wines.some((w) => w.id === this.highlightWineId);
+            const isHighlighted = !!this.highlightWineId && cellWine?.id === this.highlightWineId;
             const isRemovalCandidate = this.removalHighlightIds.length > 0 &&
-                wines.some((w) => this.removalHighlightIds.includes(w.id));
+                !!cellWine &&
+                this.removalHighlightIds.includes(cellWine.id);
             return b `
             <div
-              class="cell ${frontWine ? "filled" : "empty"} ${isDragOver ? "drag-over" : ""} ${isHighlighted ? "locate-highlight" : ""} ${isRemovalCandidate ? "removal-highlight" : ""}"
-              style=${frontWine ? `background: ${bgColor}; --bottle-type-color: ${ringColor}` : ""}
-              draggable=${frontWine ? "true" : "false"}
-              @click=${() => this._onCellClick(row, col, frontWine, wineCount, cabinetDepth, wines)}
-              @touchstart=${frontWine ? () => this._onTouchStart(frontWine) : A}
-              @touchend=${frontWine ? () => this._onTouchEnd() : A}
-              @touchmove=${frontWine ? () => this._onTouchMove() : A}
-              @dragstart=${frontWine ? (e) => this._onDragStart(e, frontWine, row, col) : A}
-              @dragend=${frontWine ? (e) => this._onDragEnd(e) : A}
+              class="cell ${cellWine ? "filled" : "empty"} ${isDragOver ? "drag-over" : ""} ${isHighlighted ? "locate-highlight" : ""} ${isRemovalCandidate ? "removal-highlight" : ""}"
+              style=${cellWine ? `background: ${bgColor}; --bottle-type-color: ${ringColor}` : ""}
+              draggable=${cellWine ? "true" : "false"}
+              @click=${() => this._onCellClick(row, col, cellWine, wineCount, cabinetDepth, wines, targetDepth)}
+              @touchstart=${cellWine ? () => this._onTouchStart(cellWine) : A}
+              @touchend=${cellWine ? () => this._onTouchEnd() : A}
+              @touchmove=${cellWine ? () => this._onTouchMove() : A}
+              @dragstart=${cellWine ? (e) => this._onDragStart(e, cellWine, row, col) : A}
+              @dragend=${cellWine ? (e) => this._onDragEnd(e) : A}
               @dragover=${(e) => this._onDragOver(e, cellKey)}
               @dragleave=${(e) => this._onDragLeave(e)}
-              @drop=${(e) => this._onDrop(e, row, col)}
-              title=${frontWine
-                ? `${frontWine.name} (${frontWine.vintage || "NV"})${frontWine.rating ? ` ★${frontWine.rating}` : ""}${wineCount > 1 ? ` [${wineCount}/${cabinetDepth} prof.]` : ""}`
-                : `Vide — Rangée ${row + 1}, Col. ${col + 1}`}
+              @drop=${(e) => this._onDrop(e, row, col, undefined, undefined, targetDepth)}
+              title=${cellWine
+                ? `${cellWine.name} (${cellWine.vintage || "NV"})${cellWine.rating ? ` ★${cellWine.rating}` : ""}${depthTag ? ` · ${depthTag}` : ""}`
+                : `Vide — Rangée ${row + 1}, Col. ${col + 1}${depthTag ? ` (${depthTag})` : ""}`}
             >
-              ${frontWine
+              ${cellWine
                 ? b `
-                    ${frontWine.image_url ? b `<img class="wine-thumb" src="${frontWine.image_url}" alt="" />` : A}
-                    <span class="bottle-label">${frontWine.vintage || "NV"}</span>
+                    ${cellWine.image_url ? b `<img class="wine-thumb" src="${cellWine.image_url}" alt="" />` : A}
+                    <span class="bottle-label">${cellWine.vintage || "NV"}</span>
                     ${dispClass ? b `<span class="disposition ${dispClass}">${disp}</span>` : A}
                     ${ratingDisplay ? b `<span class="rating-badge">★${ratingDisplay}</span>` : A}
-                    ${wineCount > 1 ? b `<span class="depth-badge">${wineCount}</span>` : A}
                     ${cabinetDepth >= 2
                     ? b `
                           <span class="depth-dots">
@@ -2136,10 +2142,19 @@ let CabinetGrid = class CabinetGrid extends i {
                         `
                     : A}
                   `
-                : cabinetDepth >= 2 && wineCount === 0
+                : cabinetDepth >= 2 && wineCount > 0
                     ? b `
                       <span class="depth-dots">
-                        ${Array.from({ length: cabinetDepth }, () => b `<span class="depth-dot empty"></span>`)}
+                        ${Array.from({ length: cabinetDepth }, (_, d) => {
+                        const wineAtDepth = wines.find((w) => (w.depth || 0) === d);
+                        const dotColor = wineAtDepth
+                            ? WINE_TYPE_COLORS[wineAtDepth.type] || WINE_TYPE_COLORS.red
+                            : "";
+                        return b `<span
+                            class="depth-dot ${wineAtDepth ? "" : "empty"}"
+                            style=${wineAtDepth ? `background: ${dotColor}` : ""}
+                          ></span>`;
+                    })}
                       </span>
                     `
                     : A}
@@ -2226,22 +2241,78 @@ let CabinetGrid = class CabinetGrid extends i {
     }
     render() {
         const { rows, cols } = this.cabinet;
+        const cabinetDepth = this.cabinet.depth || 1;
         const storageRows = this._getStorageRowSet();
         const hasGridRows = Array.from({ length: rows }, (_, row) => row).some((row) => !storageRows.has(row));
+        const effectiveDepthView = cabinetDepth > 1 ? (this.expandAllDepths ? "all" : this._depthView) : 0;
+        const depthLabel = (d) => cabinetDepth === 2 ? (d === 0 ? "Avant" : "Arrière") : `P${d + 1}`;
+        const depthFullLabel = (d) => cabinetDepth === 2 ? (d === 0 ? "Avant (devant)" : "Arrière (fond)") : `Profondeur ${d + 1}`;
+        const countAtDepth = (d) => this.wines.filter((w) => !w.zone && w.row != null && (w.depth || 0) === d).length;
         return b `
       <div class="cabinet">
-        <div
-          class="cabinet-name ${hasGridRows ? "clickable" : ""}"
-          @click=${hasGridRows ? () => this._onRackClick() : A}
-          title=${hasGridRows ? "Tap to view and reorder this rack" : ""}
-        >${this.cabinet.name}</div>
+        <div class="cabinet-header">
+          <div
+            class="cabinet-name ${hasGridRows ? "clickable" : ""}"
+            @click=${hasGridRows ? () => this._onRackClick() : A}
+            title=${hasGridRows ? "Cliquer pour voir et réorganiser cette clayette" : ""}
+          >${this.cabinet.name}</div>
+          ${cabinetDepth > 1 && hasGridRows
+            ? b `
+                <div class="depth-toggle" @click=${(e) => e.stopPropagation()}>
+                  ${Array.from({ length: cabinetDepth }, (_, d) => {
+                const cnt = countAtDepth(d);
+                const active = effectiveDepthView === d;
+                return b `
+                      <button
+                        type="button"
+                        class="depth-toggle-btn ${active ? "active" : ""}"
+                        title="Afficher ${depthFullLabel(d)}"
+                        @click=${() => {
+                    this._depthView = d;
+                }}
+                      >
+                        ${depthLabel(d)}${cnt > 0 ? ` (${cnt})` : ""}
+                      </button>
+                    `;
+            })}
+                  <button
+                    type="button"
+                    class="depth-toggle-btn ${effectiveDepthView === "all" ? "active" : ""}"
+                    title="Afficher toutes les profondeurs en même temps"
+                    @click=${() => {
+                this._depthView = this._depthView === "all" ? 0 : "all";
+            }}
+                  >
+                    Tout
+                  </button>
+                </div>
+              `
+            : A}
+        </div>
         <div class="grid-inner">
-          ${Array.from({ length: rows }, (_, i) => {
-            const row = rows - 1 - i;
-            return storageRows.has(row)
-                ? this._renderStorageZone(row)
-                : this._renderGridRow(row, cols);
-        })}
+          ${effectiveDepthView === "all" && cabinetDepth > 1 && hasGridRows
+            ? b `
+                ${Array.from({ length: cabinetDepth }, (_, d) => b `
+                  ${d > 0 ? b `<div class="depth-divider"></div>` : A}
+                  <div class="depth-section-label">
+                    <span>${depthFullLabel(d)}</span>
+                    <span>${countAtDepth(d)} bout.</span>
+                  </div>
+                  ${Array.from({ length: rows }, (_, i) => {
+                const row = rows - 1 - i;
+                if (storageRows.has(row)) {
+                    return d === 0 ? this._renderStorageZone(row) : A;
+                }
+                return this._renderGridRow(row, cols, d);
+            })}
+                `)}
+              `
+            : Array.from({ length: rows }, (_, i) => {
+                const row = rows - 1 - i;
+                return storageRows.has(row)
+                    ? this._renderStorageZone(row)
+                    : this._renderGridRow(row, cols, typeof effectiveDepthView === "number" ? effectiveDepthView : 0);
+            })}
         </div>
         ${this.cabinet.has_bottom_zone
             ? b `
@@ -2291,13 +2362,77 @@ CabinetGrid.styles = [
           0 4px 12px rgba(0, 0, 0, 0.2);
       }
 
+      .cabinet-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        margin-bottom: 4px;
+      }
+
       .cabinet-name {
-        text-align: center;
+        text-align: left;
         color: #f5e6ca;
         font-size: 0.8em;
         font-weight: 600;
-        padding: 4px 0;
+        padding: 4px 6px;
         text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .depth-toggle {
+        display: inline-flex;
+        align-items: center;
+        background: rgba(0, 0, 0, 0.35);
+        border-radius: 6px;
+        padding: 2px;
+        gap: 2px;
+        flex-shrink: 0;
+      }
+
+      .depth-toggle-btn {
+        border: none;
+        background: transparent;
+        color: rgba(245, 230, 202, 0.78);
+        font-size: 0.65em;
+        font-weight: 600;
+        padding: 3px 6px;
+        border-radius: 4px;
+        cursor: pointer;
+        line-height: 1.1;
+        transition: background 0.15s, color 0.15s;
+      }
+
+      .depth-toggle-btn:hover {
+        color: #fff;
+        background: rgba(255, 255, 255, 0.12);
+      }
+
+      .depth-toggle-btn.active {
+        background: #f5e6ca;
+        color: #2b1d0e;
+      }
+
+      .depth-section-label {
+        font-size: 0.68em;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: rgba(245, 230, 202, 0.78);
+        padding: 4px 4px 2px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+
+      .depth-divider {
+        height: 1px;
+        background: rgba(245, 230, 202, 0.18);
+        margin: 6px 2px 4px;
       }
 
       .cabinet-name.clickable {
@@ -2831,8 +2966,14 @@ __decorate([
     n({ attribute: false })
 ], CabinetGrid.prototype, "removalHighlightIds", void 0);
 __decorate([
+    n({ type: Boolean })
+], CabinetGrid.prototype, "expandAllDepths", void 0);
+__decorate([
     r()
 ], CabinetGrid.prototype, "_dragOverCell", void 0);
+__decorate([
+    r()
+], CabinetGrid.prototype, "_depthView", void 0);
 CabinetGrid = __decorate([
     t("cabinet-grid")
 ], CabinetGrid);
@@ -3370,7 +3511,7 @@ let WineDetailDialog = class WineDetailDialog extends i {
         this._aiFallbackReason = null;
         this.hasGemini = false;
         this.aiFallbackAlways = false;
-        this.currency = "USD";
+        this.currency = "EUR";
     }
     updated(changedProps) {
         if (changedProps.has("wine") && this.wine) {
@@ -7027,12 +7168,12 @@ let WineSearchBar = class WineSearchBar extends i {
     }
     render() {
         const filters = [
-            { id: "all", label: "All" },
-            { id: "red", label: "Red" },
-            { id: "white", label: "White" },
+            { id: "all", label: "Tous" },
+            { id: "red", label: "Rouge" },
+            { id: "white", label: "Blanc" },
             { id: "rosé", label: "Rosé" },
-            { id: "sparkling", label: "Sparkling" },
-            { id: "dessert", label: "Dessert" },
+            { id: "sparkling", label: "Effervescent" },
+            { id: "dessert", label: "Liquoreux" },
         ];
         return b `
       <div class="search-container">
@@ -7040,7 +7181,7 @@ let WineSearchBar = class WineSearchBar extends i {
           <span class="search-icon">🔍</span>
           <input
             type="search"
-            placeholder="Search wines..."
+            placeholder="Rechercher un vin..."
             enterkeyhint="search"
             autocomplete="off"
             autocorrect="off"
@@ -7051,7 +7192,7 @@ let WineSearchBar = class WineSearchBar extends i {
           />
           ${this.value
             ? b `
-                <button class="search-clear" title="Clear search" aria-label="Clear search" @click=${this._clear}>
+                <button class="search-clear" title="Effacer" aria-label="Effacer" @click=${this._clear}>
                   ✕
                 </button>
               `
@@ -9180,7 +9321,7 @@ let InventoryDialog = class InventoryDialog extends i {
         this.wines = [];
         this.cabinets = [];
         this.hasGemini = false;
-        this.currency = "USD";
+        this.currency = "EUR";
         this._searchQuery = "";
         this._typeFilter = DEFAULT_FILTERS.typeFilter;
         this._dispositionFilter = DEFAULT_FILTERS.dispositionFilter;
@@ -11964,14 +12105,15 @@ let WineCellarCard = class WineCellarCard extends i {
         // vivino_id currently being pushed to Vivino (the write plus its
         // verification can take several seconds)
         this._conflictResolving = null;
-        this._metadataLanguage = "en";
-        this._supportedLanguages = ["en", "fr", "de"];
-        this._metadataCurrency = "USD";
-        this._supportedCurrencies = ["USD", "EUR", "GBP", "CHF"];
+        this._metadataLanguage = "fr";
+        this._supportedLanguages = ["fr", "en", "de"];
+        this._metadataCurrency = "EUR";
+        this._supportedCurrencies = ["EUR", "USD", "GBP", "CHF"];
         this._aiFallbackAlways = false;
         this._showVivinoAiSettings = false;
         this._showWineList = false;
         this._showInventory = false;
+        this._expandAllDepths = false;
         this._findingsCache = null;
         this._unsubscribe = null;
         this._subscribing = false;
@@ -12189,34 +12331,39 @@ let WineCellarCard = class WineCellarCard extends i {
             this._toast = "";
         }, 2500);
     }
+    _formatMoney(amount, showSign = false) {
+        const sign = showSign && amount >= 0 ? "+" : "";
+        const formatted = Math.round(amount).toLocaleString("fr-FR");
+        if (this._metadataCurrency === "EUR")
+            return `${sign}${formatted} €`;
+        if (this._metadataCurrency === "USD")
+            return `${sign}$${formatted}`;
+        if (this._metadataCurrency === "GBP")
+            return `${sign}£${formatted}`;
+        return `${sign}${formatted} ${this._metadataCurrency}`;
+    }
     // --- Copy/Paste wine ---
     _onCellClick(e) {
-        const { wine, wines = [], cabinet, row, col, wineCount = 0, cabinetDepth = 1 } = e.detail;
-        const hasRoom = wineCount < cabinetDepth;
-        const nextDepth = wineCount;
+        const { wine, cabinet, row, col, selectedDepth = 0 } = e.detail;
+        const slotOccupiedAtDepth = !!wine;
         // Picking the bottle for a pending Vivino removal takes precedence
         if (this._removalFocusVid && wine && this._removalHighlightIds.includes(wine.id)) {
             this._removalConfirmWine = wine;
             return;
         }
-        // If we have a copied wine and cell has room, paste it
-        if (this._copiedWine && hasRoom) {
-            this._pasteWine(cabinet.id, row, col, nextDepth);
+        // If we have a copied wine and this exact depth slot is free, paste it
+        if (this._copiedWine && !slotOccupiedAtDepth) {
+            this._pasteWine(cabinet.id, row, col, selectedDepth);
             return;
         }
-        // If we're moving a wine and cell has room, place it here
-        if (this._movingWine && hasRoom) {
-            this._executeMoveWine(cabinet.id, row, col, "", nextDepth);
+        // If we're moving a wine and this exact depth slot is free, place it here
+        if (this._movingWine && !slotOccupiedAtDepth) {
+            this._executeMoveWine(cabinet.id, row, col, "", selectedDepth);
             return;
         }
-        // If we're placing a buy list item and cell has room, move it to cellar
-        if (this._movingBuyListItem && hasRoom) {
-            this._executeMoveTocellar(cabinet.id, row, col, "", nextDepth);
-            return;
-        }
-        // For deep cabinets (depth >= 2), open side panel instead of detail
-        if (cabinetDepth >= 2) {
-            this._openDepthPanel(cabinet, row, col, wines, cabinetDepth);
+        // If we're placing a buy list item and this exact depth slot is free, move it to cellar
+        if (this._movingBuyListItem && !slotOccupiedAtDepth) {
+            this._executeMoveTocellar(cabinet.id, row, col, "", selectedDepth);
             return;
         }
         if (wine) {
@@ -12225,7 +12372,7 @@ let WineCellarCard = class WineCellarCard extends i {
             this._showDetail = true;
         }
         else {
-            this._addPreselect = { cabinet: cabinet.id, row, col, zone: "", depth: 0 };
+            this._addPreselect = { cabinet: cabinet.id, row, col, zone: "", depth: selectedDepth };
             this._showAddDialog = true;
         }
     }
@@ -13526,20 +13673,20 @@ let WineCellarCard = class WineCellarCard extends i {
                 class="btn btn-primary"
                 style="font-size: 0.8em; padding: 5px 10px; background: #1565c0;"
                 @click=${this._batchAnalyzeWines}
-                title="Full AI analysis on all wines (disposition, ratings, price, description)"
+                title="Analyse IA complète sur tous les vins (apogée, notes, prix, description)"
                 ?disabled=${this._analyzing || this._batchVivino}
               >
-                ${this._analyzing ? "AI Scanning..." : "🤖 AI Batch Scan"}
+                ${this._analyzing ? "Analyse IA..." : "🤖 Analyse IA"}
               </button>
             ` : A}
             <button
               class="btn btn-primary"
               style="font-size: 0.8em; padding: 5px 10px; background: #8e24aa;"
               @click=${this._batchRefreshVivino}
-              title="Refresh all wines from Vivino (ratings, price, description)"
+              title="Actualiser tous les vins depuis Vivino (notes, prix, description)"
               ?disabled=${this._batchVivino || this._analyzing}
             >
-              ${this._batchVivino ? "Vivino Scanning..." : "🍇 Vivino Batch Scan"}
+              ${this._batchVivino ? "Maj Vivino..." : "🍇 Maj Vivino"}
             </button>
             ${this._hasVivinoAccount ? b `
               <button
@@ -13547,13 +13694,13 @@ let WineCellarCard = class WineCellarCard extends i {
                 style="font-size: 0.8em; padding: 5px 10px; background: #b71c1c;"
                 @click=${this._syncVivino}
                 title=${this._vivinoSyncMode
-            ? "Two-way sync: import from Vivino and push your Cork Dork changes back"
-            : "Import your Vivino cellar and wishlist into Cork Dork (never writes to Vivino)"}
+            ? "Synchronisation bidirectionnelle avec votre compte Vivino"
+            : "Importer votre cave et wishlist Vivino"}
                 ?disabled=${this._vivinoSyncing || this._batchVivino || this._analyzing}
               >
                 ${this._vivinoSyncing
-            ? (this._vivinoSyncMode ? "Vivino Syncing..." : "Vivino Importing...")
-            : (this._vivinoSyncMode ? "🔄 Vivino Sync" : "⬇️ Vivino Import")}
+            ? (this._vivinoSyncMode ? "Synchro..." : "Import...")
+            : (this._vivinoSyncMode ? "🔄 Synchro Vivino" : "⬇️ Import Vivino")}
               </button>
             ` : A}
             ${this._hasGemini ? b `
@@ -13561,18 +13708,28 @@ let WineCellarCard = class WineCellarCard extends i {
                 class="btn btn-primary"
                 style="font-size: 0.8em; padding: 5px 10px; background: #00695c;"
                 @click=${() => (this._showWineList = true)}
-                title="Scan a wine list or receipt for ratings and value"
+                title="Scanner une carte des vins ou un ticket"
               >
-                🍽️ Scan List
+                🍽️ Scanner carte
+              </button>
+            ` : A}
+            ${this._cabinets.some((c) => (c.depth || 1) > 1) ? b `
+              <button
+                class="btn ${this._expandAllDepths ? "btn-primary" : "btn-outline"}"
+                style="font-size: 0.8em; padding: 5px 10px;"
+                @click=${() => (this._expandAllDepths = !this._expandAllDepths)}
+                title="Afficher Avant et Arrière comme deux grilles indépendantes sur toutes les clayettes"
+              >
+                ${this._expandAllDepths ? "⊟ Vue simple" : "⊞ Voir Avant+Arrière"}
               </button>
             ` : A}
             <button
               class="btn btn-primary"
               style="font-size: 0.8em; padding: 5px 10px; background: #37474f;"
               @click=${() => (this._showInventory = true)}
-              title="Browse full cellar inventory"
+              title="Parcourir l'inventaire complet de la cave"
             >
-              📦 Inventory
+              📦 Inventaire
             </button>
             <button
               class="btn btn-primary"
@@ -13581,7 +13738,7 @@ let WineCellarCard = class WineCellarCard extends i {
             this._showAddDialog = true;
         }}
             >
-              + Add Wine
+              + Ajouter un vin
             </button>
           </div>
         </div>
@@ -13590,8 +13747,8 @@ let WineCellarCard = class WineCellarCard extends i {
         ${this._copiedWine
             ? b `
               <div class="copy-banner">
-                <span>📋 Copying "${this._copiedWine.name}" — tap empty cells or bulk/box zones to place copies</span>
-                <button @click=${() => (this._copiedWine = null)}>✕ Done</button>
+                <span>📋 Copie de « ${this._copiedWine.name} » — cliquez sur les cases vides pour placer des copies</span>
+                <button @click=${() => (this._copiedWine = null)}>✕ Terminer</button>
               </div>
             `
             : A}
@@ -13600,8 +13757,8 @@ let WineCellarCard = class WineCellarCard extends i {
         ${this._movingWine
             ? b `
               <div class="copy-banner">
-                <span>📦 Moving "${this._movingWine.name}" — tap a cell to place it</span>
-                <button @click=${() => (this._movingWine = null)}>✕ Cancel</button>
+                <span>📦 Déplacement de « ${this._movingWine.name} » — cliquez sur une case libre</span>
+                <button @click=${() => (this._movingWine = null)}>✕ Annuler</button>
               </div>
             `
             : A}
@@ -13610,8 +13767,8 @@ let WineCellarCard = class WineCellarCard extends i {
         ${this._movingBuyListItem
             ? b `
               <div class="buy-list-banner">
-                <span>🛒 Placing "${this._movingBuyListItem.name}" — tap a cell in your cellar</span>
-                <button @click=${() => (this._movingBuyListItem = null)}>✕ Cancel</button>
+                <span>🛒 Placement de « ${this._movingBuyListItem.name} » — cliquez sur une case de la cave</span>
+                <button @click=${() => (this._movingBuyListItem = null)}>✕ Annuler</button>
               </div>
             `
             : A}
@@ -13622,35 +13779,35 @@ let WineCellarCard = class WineCellarCard extends i {
               <div class="stats-bar">
                 <div class="stat">
                   <span class="stat-value">${this._stats.total_bottles}</span>
-                  bottles
+                  bouteilles
                 </div>
                 <div class="stat">
                   <span class="stat-value">${this._stats.total_capacity}</span>
-                  capacity
+                  capacité
                 </div>
                 <div class="stat">
                   <span class="stat-value">${this._stats.available_slots}</span>
-                  available
+                  libres
                 </div>
                 ${this._arrangementFindings.length
                 ? b `
                       <div
                         class="stat stat-action"
-                        title="Suggestions read from where your bottles already are"
+                        title="Suggestions de rangement basées sur vos bouteilles"
                         @click=${() => (this._showArrangement = true)}
                       >
                         <span class="stat-value">🧹 ${this._arrangementFindings.length}</span>
-                        ${this._arrangementFindings.length === 1 ? "tidy-up" : "tidy-ups"}
+                        ${this._arrangementFindings.length === 1 ? "rangement" : "rangements"}
                       </div>
                     `
                 : A}
                 ${this._stats.total_value
                 ? b `
                       <div class="stat">
-                        <span class="stat-value">${this._metadataCurrency} ${this._stats.total_value.toLocaleString()}</span>
-                        value
+                        <span class="stat-value">${this._formatMoney(this._stats.total_value)}</span>
+                        valeur
                         ${this._stats.total_cost
-                    ? b `<span style="font-size:0.75em;color:${this._stats.total_value - this._stats.total_cost >= 0 ? '#2e7d32' : '#c62828'}">${this._stats.total_value - this._stats.total_cost >= 0 ? '+' : ''}${this._metadataCurrency} ${(this._stats.total_value - this._stats.total_cost).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 0 })}</span>`
+                    ? b `<span style="font-size:0.75em;color:${this._stats.total_value - this._stats.total_cost >= 0 ? '#2e7d32' : '#c62828'}">${this._formatMoney(this._stats.total_value - this._stats.total_cost, true)}</span>`
                     : A}
                       </div>
                     `
@@ -13665,7 +13822,7 @@ let WineCellarCard = class WineCellarCard extends i {
             class="tab ${this._activeTab === "all" ? "active" : ""}"
             @click=${() => (this._activeTab = "all")}
           >
-            All Sections
+            Toutes les clayettes
           </button>
           ${this._cabinets.map((cab) => b `
               <button
@@ -13683,7 +13840,7 @@ let WineCellarCard = class WineCellarCard extends i {
                   @click=${() => (this._activeTab = "unassigned")}
                   style="${this._activeTab !== "unassigned" ? "border-color: #e65100; color: #e65100;" : ""}"
                 >
-                  Unassigned (${unassignedWines.length})
+                  À ranger (${unassignedWines.length})
                 </button>
               `
             : A}
@@ -13692,19 +13849,19 @@ let WineCellarCard = class WineCellarCard extends i {
             @click=${() => (this._activeTab = "buy-list")}
             style="${this._activeTab === "buy-list" ? "border-color: #e65100; color: #e65100;" : ""}"
           >
-            Buy List (${this._buyList.length})
+            Liste d'achats (${this._buyList.length})
           </button>
           <button
             class="tab manage-racks-btn"
             @click=${() => (this._showRackSettings = true)}
           >
-            Manage Racks
+            Gérer les clayettes
           </button>
           <button
             class="tab settings-tab-btn"
             @click=${() => (this._showVivinoAiSettings = true)}
           >
-            ⚙️ Vivino/AI Settings
+            ⚙️ Réglages Vivino/IA
           </button>
         </div>
 
@@ -13785,6 +13942,7 @@ let WineCellarCard = class WineCellarCard extends i {
                           .wines=${this._getCabinetWines(cab.id)}
                           .highlightWineId=${this._highlightWineId}
                           .removalHighlightIds=${this._removalHighlightIds}
+                          .expandAllDepths=${this._expandAllDepths}
                           @cell-click=${this._onCellClick}
                           @zone-click=${this._onZoneClick}
                           @zone-container-click=${this._onZoneContainerClick}
@@ -13804,6 +13962,7 @@ let WineCellarCard = class WineCellarCard extends i {
                             .wines=${this._getCabinetWines(cab.id)}
                             .highlightWineId=${this._highlightWineId}
                             .removalHighlightIds=${this._removalHighlightIds}
+                            .expandAllDepths=${this._expandAllDepths}
                             @cell-click=${this._onCellClick}
                             @zone-click=${this._onZoneClick}
                             @zone-container-click=${this._onZoneContainerClick}
@@ -15132,6 +15291,9 @@ __decorate([
 __decorate([
     r()
 ], WineCellarCard.prototype, "_showInventory", void 0);
+__decorate([
+    r()
+], WineCellarCard.prototype, "_expandAllDepths", void 0);
 __decorate([
     r()
 ], WineCellarCard.prototype, "_showArrangement", void 0);
