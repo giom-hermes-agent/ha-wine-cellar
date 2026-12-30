@@ -528,11 +528,12 @@ class VivinoAccountClient:
             extras = r0.get("extras")
             if isinstance(extras, dict):
                 debug["sample_extras_keys"] = list(extras.keys())[:15]
-                bottles = extras.get("cellar_bottles")
+                bottles = extras.get("bottles") or extras.get("cellar_bottles")
                 if isinstance(bottles, list) and bottles and isinstance(bottles[0], dict):
-                    debug["sample_bottle_keys"] = list(bottles[0].keys())[:20]
+                    debug["sample_bottle_keys"] = list(bottles[0].keys())[:25]
         if wines:
             debug["sample_owned_counts"] = [w.get("owned_count") for w in wines[:5]]
+            debug["sample_bins"] = [w.get("vivino_bin") for w in wines[:10]]
         self.last_debug = debug
         _LOGGER.info("Vivino cellar debug: %s", debug)
         _log_parse_outcome("cellar", records, wines)
@@ -857,9 +858,11 @@ def _parse_user_wine(record: dict[str, Any]) -> dict[str, Any] | None:
         # top-level integer count for other response shapes.
         owned_count = None
         purchase_price = None
+        vivino_bin = ""
+        bottle_bins: list[str] = []
         extras = record.get("extras")
         if isinstance(extras, dict):
-            bottles = extras.get("cellar_bottles")
+            bottles = extras.get("bottles") or extras.get("cellar_bottles")
             if isinstance(bottles, list):
                 live = [
                     b for b in bottles
@@ -868,9 +871,22 @@ def _parse_user_wine(record: dict[str, Any]) -> dict[str, Any] | None:
                 owned_count = len(live)
                 for b in live:
                     pp = b.get("purchase_price")
-                    if isinstance(pp, (int, float)) and pp > 0:
+                    if purchase_price is None and isinstance(pp, (int, float)) and pp > 0:
                         purchase_price = round(float(pp), 2)
-                        break
+                    b_loc = ""
+                    for bk in ("bin_number", "bin", "location", "rack", "storage_location", "shelf", "slot"):
+                        val = b.get(bk)
+                        if isinstance(val, str) and val.strip():
+                            b_loc = val.strip()
+                            break
+                        if isinstance(val, (int, float)) and val:
+                            b_loc = str(val)
+                            break
+                    bottle_bins.append(b_loc)
+                    if not vivino_bin and b_loc:
+                        vivino_bin = b_loc
+            if owned_count is None and isinstance(extras.get("count"), int):
+                owned_count = extras["count"]
         if owned_count is None:
             uv = record.get("user_vintage")
             if isinstance(uv, dict) and isinstance(uv.get("cellar_count"), int):
@@ -935,6 +951,8 @@ def _parse_user_wine(record: dict[str, Any]) -> dict[str, Any] | None:
             "notes": user_note,
             "price": purchase_price,
             "vivino_id": str(vivino_id) if vivino_id is not None else "",
+            "vivino_bin": vivino_bin,
+            "bottle_bins": bottle_bins,
             "bottle_count": bottle_count,
             "owned_count": owned_count,
             "source": "vivino_account",
@@ -945,6 +963,102 @@ def _parse_user_wine(record: dict[str, Any]) -> dict[str, Any] | None:
 
 
 # ── Sync into local storage ──────────────────────────────────────────
+
+
+def _norm_label(text: str) -> str:
+    """Normalize a French/Unicode label for fuzzy cabinet/zone matching."""
+    import unicodedata
+    s = unicodedata.normalize("NFKD", (text or "").strip().lower())
+    return "".join(ch for ch in s if not unicodedata.combining(ch))
+
+
+def _resolve_bin_placement(
+    bin_label: str,
+    storage: Any,
+) -> dict[str, Any] | None:
+    """Map a Vivino bin/casier label to a HA cabinet/zone/slot placement.
+
+    Checks storage_rows (Étagère, Cartons, Parents, etc.) first, then cabinet
+    names (Clayette 1..5, Bas de cave, Blancs secs, Liquoreux, etc.).
+    """
+    norm = _norm_label(bin_label)
+    if not norm:
+        return None
+
+    cabinets = storage.cabinets or []
+
+    # 1) Match bulk/box storage zones first (e.g. "Cartons", "Parents", "Étagère")
+    for cab in cabinets:
+        for sr in cab.get("storage_rows") or []:
+            sr_name = _norm_label(sr.get("name", ""))
+            if not sr_name:
+                continue
+            if norm in sr_name or sr_name in norm:
+                return {
+                    "cabinet_id": cab["id"],
+                    "zone": f"storage-{sr['row']}",
+                    "row": None,
+                    "col": None,
+                    "depth": 0,
+                }
+            # Token match (e.g. "parent" -> "chez les parents", "carton" -> "cartons / sous-sol")
+            for tok in re.split(r"[\s/\-_,()]+", norm):
+                if len(tok) >= 4 and tok in sr_name:
+                    return {
+                        "cabinet_id": cab["id"],
+                        "zone": f"storage-{sr['row']}",
+                        "row": None,
+                        "col": None,
+                        "depth": 0,
+                    }
+
+    # 2) Match grid cabinets by name or shelf number ("clayette 5", "c5", "5", "bas", "champagne", ...)
+    matched_cab = None
+    for cab in cabinets:
+        cname = _norm_label(cab.get("name", ""))
+        if not cname:
+            continue
+        if norm in cname or cname in norm:
+            matched_cab = cab
+            break
+        m_num = re.fullmatch(r"(?:clayette\s*|c)?([1-9])", norm)
+        if m_num and f"clayette {m_num.group(1)}" in cname:
+            matched_cab = cab
+            break
+        for tok in re.split(r"[\s/\-_,()]+", norm):
+            if len(tok) >= 4 and tok in cname:
+                matched_cab = cab
+                break
+        if matched_cab:
+            break
+
+    if not matched_cab:
+        return None
+
+    # Find first free grid slot in matched_cab (front depth 0 first, bottom row 0 first)
+    storage_row_nums = {sr.get("row") for sr in (matched_cab.get("storage_rows") or [])}
+    rows = matched_cab.get("rows", 1)
+    cols = matched_cab.get("cols", 1)
+    depth_max = matched_cab.get("depth", 1)
+    occupied = {
+        (w.get("row"), w.get("col"), w.get("depth", 0))
+        for w in (storage.wines or [])
+        if w.get("cabinet_id") == matched_cab["id"] and not w.get("zone")
+    }
+    for d in range(depth_max):
+        for r in range(rows):
+            if r in storage_row_nums:
+                continue
+            for c in range(cols):
+                if (r, c, d) not in occupied:
+                    return {
+                        "cabinet_id": matched_cab["id"],
+                        "zone": "",
+                        "row": r,
+                        "col": c,
+                        "depth": d,
+                    }
+    return None
 
 
 def _wine_key(wine: dict[str, Any]) -> tuple[str, str, Any]:
@@ -998,12 +1112,18 @@ async def _reconcile_cellar(
     # ── Apply Vivino → Cork Dork adds (safe: local only) ──────────────
     added = 0
     for vid, wine, n in plan.add:
-        for _ in range(n):
+        bins = wine.get("bottle_bins") or []
+        for idx in range(n):
             wine_data = {
                 k: v for k, v in wine.items()
-                if k not in ("owned_count", "bottle_count", "count")
+                if k not in ("owned_count", "bottle_count", "count", "bottle_bins")
             }
-            wine_data["cabinet_id"] = ""      # lands in the Unassigned tab
+            bin_label = (bins[idx] if idx < len(bins) else wine.get("vivino_bin")) or ""
+            placement = _resolve_bin_placement(bin_label, storage) if bin_label else None
+            if placement:
+                wine_data.update(placement)
+            else:
+                wine_data["cabinet_id"] = ""      # lands in the Unassigned tab
             wine_data["source"] = "vivino_cellar"
             storage.add_wine(wine_data)
             added += 1
@@ -1032,6 +1152,14 @@ async def _reconcile_cellar(
             if (image and PLACEHOLDER_LABEL not in image
                     and PLACEHOLDER_LABEL in str(local.get("image_url") or "")):
                 changes["image_url"] = image
+            # Route still-unassigned wines if Vivino now has a matching bin/casier
+            fresh_bin = fresh.get("vivino_bin") or ""
+            if fresh_bin and local.get("vivino_bin") != fresh_bin:
+                changes["vivino_bin"] = fresh_bin
+            if fresh_bin and not local.get("cabinet_id"):
+                placement = _resolve_bin_placement(fresh_bin, storage)
+                if placement:
+                    changes.update(placement)
             if changes:
                 storage.update_wine(local.get("id"), changes)
                 enriched_count += 1
