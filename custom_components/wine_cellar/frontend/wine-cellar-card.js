@@ -12131,6 +12131,8 @@ let WineCellarCard = class WineCellarCard extends i {
         this._refreshTimer = 0;
         this._lastRefresh = 0;
         this._toastTimer = 0;
+        this._unassignedLongPressTimer = null;
+        this._unassignedLongPressed = false;
         this._showArrangement = false;
         this._dismissedArrangements = [];
         this._buyList = [];
@@ -12366,9 +12368,17 @@ let WineCellarCard = class WineCellarCard extends i {
             this._pasteWine(cabinet.id, row, col, selectedDepth);
             return;
         }
-        // If we're moving a wine and this exact depth slot is free, place it here
-        if (this._movingWine && !slotOccupiedAtDepth) {
-            this._executeMoveWine(cabinet.id, row, col, "", selectedDepth);
+        // If we're moving a wine: place on empty slot, or swap if clicking another bottle
+        if (this._movingWine) {
+            if (!slotOccupiedAtDepth) {
+                this._executeMoveWine(cabinet.id, row, col, "", selectedDepth);
+            }
+            else if (wine && wine.id === this._movingWine.id) {
+                this._movingWine = null;
+            }
+            else if (wine) {
+                this._executeSwapWines(this._movingWine, wine, cabinet.id, row, col, selectedDepth);
+            }
             return;
         }
         // If we're placing a buy list item and this exact depth slot is free, move it to cellar
@@ -13067,13 +13077,64 @@ let WineCellarCard = class WineCellarCard extends i {
             });
             if (zone)
                 await this._placeOnTopOfBin(cabinetId, zone, [this._movingWine.id]);
-            this._showToast(`Moved "${this._movingWine.name}"`);
+            this._showToast(`Déplacé « ${this._movingWine.name} »`);
             this._movingWine = null;
             await this._loadData();
         }
         catch (err) {
             console.error("Failed to move wine:", err);
-            this._showToast("Failed to move wine");
+            this._showToast("Erreur lors du déplacement");
+        }
+    }
+    _startUnassignedLongPress(wine) {
+        this._cancelUnassignedLongPress();
+        this._unassignedLongPressed = false;
+        this._unassignedLongPressTimer = window.setTimeout(() => {
+            this._unassignedLongPressTimer = null;
+            this._unassignedLongPressed = true;
+            this._movingWine = wine;
+            this._activeTab = "all";
+            this._showToast(`Cliquez sur une case pour placer « ${wine.name} »`);
+        }, 450);
+    }
+    _cancelUnassignedLongPress() {
+        if (this._unassignedLongPressTimer !== null) {
+            clearTimeout(this._unassignedLongPressTimer);
+            this._unassignedLongPressTimer = null;
+        }
+    }
+    async _executeSwapWines(source, target, targetCabinetId, targetRow, targetCol, targetDepth) {
+        try {
+            const srcCab = source.cabinet_id || "";
+            const srcRow = source.row ?? null;
+            const srcCol = source.col ?? null;
+            const srcZone = source.zone || "";
+            const srcDepth = source.depth || 0;
+            await this.hass.callWS({
+                type: "wine_cellar/move_wine",
+                wine_id: source.id,
+                cabinet_id: targetCabinetId,
+                zone: "",
+                depth: targetDepth,
+                row: targetRow,
+                col: targetCol,
+            });
+            await this.hass.callWS({
+                type: "wine_cellar/move_wine",
+                wine_id: target.id,
+                cabinet_id: srcCab,
+                zone: srcZone,
+                depth: srcDepth,
+                ...(srcRow !== null ? { row: srcRow } : {}),
+                ...(srcCol !== null ? { col: srcCol } : {}),
+            });
+            this._showToast(`Échangé « ${source.name} » ↔ « ${target.name} »`);
+            this._movingWine = null;
+            await this._loadData();
+        }
+        catch (err) {
+            console.error("Failed to swap wines:", err);
+            this._showToast("Erreur lors de l'échange");
         }
     }
     async _onWineDrop(e) {
@@ -13767,7 +13828,7 @@ let WineCellarCard = class WineCellarCard extends i {
         ${this._movingWine
             ? b `
               <div class="copy-banner">
-                <span>📦 Déplacement de « ${this._movingWine.name} » — cliquez sur une case libre</span>
+                <span>📦 Déplacement de « ${this._movingWine.name} » — cliquez sur une case libre (ou sur une autre bouteille pour les échanger)</span>
                 <button @click=${() => (this._movingWine = null)}>✕ Annuler</button>
               </div>
             `
@@ -13990,7 +14051,7 @@ let WineCellarCard = class WineCellarCard extends i {
                 ? b `
                     <div style="padding: 8px 16px 2px">
                       <div style="font-size: 0.9em; font-weight: 600; color: var(--wc-text-secondary); margin-bottom: 4px">
-                        📦 Unassigned (${unassignedWines.length})
+                        📦 À ranger (${unassignedWines.length}) — appui long pour placer
                       </div>
                     </div>
                     <div class="wine-list" style="border-top: 1px solid var(--wc-border)">
@@ -13999,7 +14060,17 @@ let WineCellarCard = class WineCellarCard extends i {
                     return b `
                             <div
                               class="wine-list-item"
+                              @touchstart=${() => this._startUnassignedLongPress(wine)}
+                              @touchend=${() => this._cancelUnassignedLongPress()}
+                              @touchmove=${() => this._cancelUnassignedLongPress()}
+                              @mousedown=${() => this._startUnassignedLongPress(wine)}
+                              @mouseup=${() => this._cancelUnassignedLongPress()}
+                              @mouseleave=${() => this._cancelUnassignedLongPress()}
                               @click=${() => {
+                        if (this._unassignedLongPressed) {
+                            this._unassignedLongPressed = false;
+                            return;
+                        }
                         this._selectedWine = wine;
                         this._detailMode = "cellar";
                         this._showDetail = true;
@@ -14015,7 +14086,7 @@ let WineCellarCard = class WineCellarCard extends i {
                                   ${wine.rating ? ` · ★${wine.rating}` : ""}
                                 </div>
                               </div>
-                              <div class="wine-list-location" style="color:#e65100">Unassigned</div>
+                              <div class="wine-list-location" style="color:#e65100">À ranger</div>
                             </div>
                           `;
                 })}
@@ -14088,14 +14159,24 @@ let WineCellarCard = class WineCellarCard extends i {
             ? b `
               <div class="wine-list">
                 <div style="padding: 12px 16px 4px; font-size: 0.85em; color: var(--wc-text-secondary)">
-                  These wines are not assigned to any rack. Tap a wine to view details, then use Move to place it.
+                  Bouteilles pas encore rangées. Appui long pour placer directement sur une clayette, ou clic simple pour voir la fiche.
                 </div>
                 ${unassignedWines.map((wine) => {
                 const typeColor = WINE_TYPE_COLORS[wine.type] || WINE_TYPE_COLORS.red;
                 return b `
                       <div
                         class="wine-list-item"
+                        @touchstart=${() => this._startUnassignedLongPress(wine)}
+                        @touchend=${() => this._cancelUnassignedLongPress()}
+                        @touchmove=${() => this._cancelUnassignedLongPress()}
+                        @mousedown=${() => this._startUnassignedLongPress(wine)}
+                        @mouseup=${() => this._cancelUnassignedLongPress()}
+                        @mouseleave=${() => this._cancelUnassignedLongPress()}
                         @click=${() => {
+                    if (this._unassignedLongPressed) {
+                        this._unassignedLongPressed = false;
+                        return;
+                    }
                     if (this._movingBuyListItem)
                         return;
                     this._selectedWine = wine;
@@ -14114,13 +14195,13 @@ let WineCellarCard = class WineCellarCard extends i {
                             ${wine.disposition
                     ? b ` · <span style="color: ${wine.disposition === "D" ? "#2e7d32" :
                         wine.disposition === "H" ? "#1565c0" :
-                            wine.disposition === "P" ? "#c62828" : "inherit"}">${wine.disposition === "D" ? "Drink" :
-                        wine.disposition === "H" ? "Hold" :
-                            wine.disposition === "P" ? "Past Peak" : ""}</span>`
+                            wine.disposition === "P" ? "#c62828" : "inherit"}">${wine.disposition === "D" ? "À boire" :
+                        wine.disposition === "H" ? "Garde" :
+                            wine.disposition === "P" ? "Passé" : ""}</span>`
                     : A}
                           </div>
                         </div>
-                        <div class="wine-list-location">Unassigned</div>
+                        <div class="wine-list-location">À ranger</div>
                       </div>
                     `;
             })}
