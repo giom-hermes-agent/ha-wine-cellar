@@ -1040,6 +1040,7 @@ def _resolve_bin_placement(
     rows = matched_cab.get("rows", 1)
     cols = matched_cab.get("cols", 1)
     depth_max = matched_cab.get("depth", 1)
+    staggered = bool(matched_cab.get("staggered", False))
     occupied = {
         (w.get("row"), w.get("col"), w.get("depth", 0))
         for w in (storage.wines or [])
@@ -1049,7 +1050,8 @@ def _resolve_bin_placement(
         for r in range(rows):
             if r in storage_row_nums:
                 continue
-            for c in range(cols):
+            row_cols = (cols - 1) if (staggered and cols > 1 and (r + d) % 2 == 1) else cols
+            for c in range(row_cols):
                 if (r, c, d) not in occupied:
                     return {
                         "cabinet_id": matched_cab["id"],

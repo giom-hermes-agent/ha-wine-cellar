@@ -346,8 +346,21 @@ class WineCellarStorage:
         if cabinet.get("type") != "grid":
             return 0
         storage_rows = cabinet.get("storage_rows", [])
-        grid_rows = max(0, cabinet.get("rows", 0) - len(storage_rows))
-        capacity = grid_rows * cabinet.get("cols", 0) * cabinet.get("depth", 1)
+        storage_row_nums = {sr.get("row") for sr in storage_rows}
+        rows = cabinet.get("rows", 0)
+        cols = cabinet.get("cols", 0)
+        depth = cabinet.get("depth", 1) or 1
+        staggered = bool(cabinet.get("staggered", False))
+        if staggered and cols > 1:
+            capacity = 0
+            for d in range(depth):
+                for r in range(rows):
+                    if r in storage_row_nums:
+                        continue
+                    capacity += (cols - 1) if ((r + d) % 2 == 1) else cols
+        else:
+            grid_rows = max(0, rows - len(storage_rows))
+            capacity = grid_rows * cols * depth
         for sr in storage_rows:
             if sr.get("type") == "box":
                 capacity += sum(sr.get("boxes", []))

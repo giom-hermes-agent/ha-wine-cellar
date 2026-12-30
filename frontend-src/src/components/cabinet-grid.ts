@@ -159,6 +159,12 @@ export class CabinetGrid extends LitElement {
         border-radius: 0 0 2px 2px;
       }
 
+      .stagger-spacer {
+        flex: 0.5;
+        min-width: 0;
+        pointer-events: none;
+      }
+
       .cell {
         flex: 1;
         aspect-ratio: 1;
@@ -964,10 +970,13 @@ export class CabinetGrid extends LitElement {
 
   private _renderGridRow(row: number, cols: number, targetDepth = 0) {
     const cabinetDepth = (this.cabinet as any).depth || 1;
+    const isStaggeredNarrow = !!this.cabinet.staggered && cols > 1 && ((row + targetDepth) % 2 === 1);
+    const rowCols = isStaggeredNarrow ? cols - 1 : cols;
     const depthTag = cabinetDepth > 1 ? (targetDepth === 0 ? "Avant" : targetDepth === 1 ? "Arrière" : `Prof. ${targetDepth + 1}`) : "";
     return html`
       <div class="row">
-        ${Array.from({ length: cols }, (_, col) => {
+        ${isStaggeredNarrow ? html`<div class="stagger-spacer"></div>` : nothing}
+        ${Array.from({ length: rowCols }, (_, col) => {
           const wines = this._getWinesAt(row, col);
           const wineCount = wines.length;
           const cellWine = wines.find((w) => (w.depth || 0) === targetDepth);
@@ -1046,6 +1055,7 @@ export class CabinetGrid extends LitElement {
             </div>
           `;
         })}
+        ${isStaggeredNarrow ? html`<div class="stagger-spacer"></div>` : nothing}
       </div>
     `;
   }

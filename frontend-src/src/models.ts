@@ -77,6 +77,7 @@ export interface Cabinet {
   rows: number;
   cols: number;
   depth: number;
+  staggered?: boolean;
   has_bottom_zone: boolean;
   bottom_zone_name: string;
   storage_rows: StorageRow[];

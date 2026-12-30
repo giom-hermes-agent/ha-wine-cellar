@@ -2081,10 +2081,13 @@ let CabinetGrid = class CabinetGrid extends i {
     }
     _renderGridRow(row, cols, targetDepth = 0) {
         const cabinetDepth = this.cabinet.depth || 1;
+        const isStaggeredNarrow = !!this.cabinet.staggered && cols > 1 && ((row + targetDepth) % 2 === 1);
+        const rowCols = isStaggeredNarrow ? cols - 1 : cols;
         const depthTag = cabinetDepth > 1 ? (targetDepth === 0 ? "Avant" : targetDepth === 1 ? "Arrière" : `Prof. ${targetDepth + 1}`) : "";
         return b `
       <div class="row">
-        ${Array.from({ length: cols }, (_, col) => {
+        ${isStaggeredNarrow ? b `<div class="stagger-spacer"></div>` : A}
+        ${Array.from({ length: rowCols }, (_, col) => {
             const wines = this._getWinesAt(row, col);
             const wineCount = wines.length;
             const cellWine = wines.find((w) => (w.depth || 0) === targetDepth);
@@ -2161,6 +2164,7 @@ let CabinetGrid = class CabinetGrid extends i {
             </div>
           `;
         })}
+        ${isStaggeredNarrow ? b `<div class="stagger-spacer"></div>` : A}
       </div>
     `;
     }
@@ -2485,6 +2489,12 @@ CabinetGrid.styles = [
         height: 3px;
         background: linear-gradient(90deg, #6b5010 0%, #a07828 50%, #6b5010 100%);
         border-radius: 0 0 2px 2px;
+      }
+
+      .stagger-spacer {
+        flex: 0.5;
+        min-width: 0;
+        pointer-events: none;
       }
 
       .cell {
