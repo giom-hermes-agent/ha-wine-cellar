@@ -120,4 +120,10 @@ VIVINO_AUTO_SYNC_INTERVAL_HOURS = 12
 ATTR_TOTAL_BOTTLES = "total_bottles"
 ATTR_TOTAL_CAPACITY = "total_capacity"
 
-FRONTEND_VERSION = "20260830g"
+import json as _json
+from pathlib import Path as _Path
+
+try:
+    FRONTEND_VERSION = _json.loads((_Path(__file__).parent / "manifest.json").read_text(encoding="utf-8")).get("version", "2.17.2")
+except Exception:
+    FRONTEND_VERSION = "2.17.2"
