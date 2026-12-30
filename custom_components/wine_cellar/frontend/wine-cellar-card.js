@@ -12125,7 +12125,7 @@ let WineCellarCard = class WineCellarCard extends i {
         this._showWineList = false;
         this._showInventory = false;
         this._expandAllDepths = false;
-        this._suggestingWineId = null;
+        this._suggestingWineIds = new Set();
         this._suggestionsByWine = {};
         this._assigningAll = false;
         this._findingsCache = null;
@@ -13143,16 +13143,18 @@ let WineCellarCard = class WineCellarCard extends i {
     }
     async _suggestPlacement(wine, e) {
         e?.stopPropagation();
-        if (this._suggestingWineId)
+        if (this._suggestingWineIds.has(wine.id))
             return;
-        this._suggestingWineId = wine.id;
+        const nextStart = new Set(this._suggestingWineIds);
+        nextStart.add(wine.id);
+        this._suggestingWineIds = nextStart;
         try {
             const res = await this.hass.callWS({
                 type: "wine_cellar/suggest_placement",
                 wine_id: wine.id,
             });
             if (res?.error) {
-                this._showToast(`Erreur IA : ${res.error}`);
+                this._showToast(`Erreur IA (${wine.name}) : ${res.error}`);
             }
             else {
                 this._suggestionsByWine = { ...this._suggestionsByWine, [wine.id]: res };
@@ -13162,10 +13164,19 @@ let WineCellarCard = class WineCellarCard extends i {
         }
         catch (err) {
             console.error("Suggest placement failed:", err);
-            this._showToast("Impossible d'obtenir une suggestion IA");
+            this._showToast(`Impossible d'obtenir une suggestion IA (${wine.name})`);
         }
         finally {
-            this._suggestingWineId = null;
+            const nextDone = new Set(this._suggestingWineIds);
+            nextDone.delete(wine.id);
+            this._suggestingWineIds = nextDone;
+        }
+    }
+    _suggestAllUnassigned(wines) {
+        for (const w of wines) {
+            if (!this._suggestingWineIds.has(w.id) && !this._suggestionsByWine[w.id] && !w.suggested_placement) {
+                void this._suggestPlacement(w);
+            }
         }
     }
     async _applySuggestion(wine, e) {
@@ -14139,24 +14150,39 @@ let WineCellarCard = class WineCellarCard extends i {
                       <div style="font-size: 0.9em; font-weight: 600; color: var(--wc-text-secondary)">
                         📦 À ranger (${unassignedWines.length}) — appui long pour placer
                       </div>
-                      ${this._activeTab !== "all"
+                      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                        ${this._hasGemini && unassignedWines.some((w) => !this._suggestionsByWine[w.id] && !w.suggested_placement)
                     ? b `
-                            <button
-                              class="btn btn-primary"
-                              style="font-size: 0.78em; padding: 4px 10px"
-                              ?disabled=${this._assigningAll}
-                              @click=${() => this._assignAllToActiveCabinet(this._activeTab)}
-                            >
-                              ${this._assigningAll ? "Rangement..." : `📥 Tout ranger ici (${unassignedWines.length})`}
-                            </button>
-                          `
+                              <button
+                                class="btn btn-outline"
+                                style="font-size: 0.78em; padding: 4px 10px; border-color:#1565c0; color:#1565c0"
+                                @click=${() => this._suggestAllUnassigned(unassignedWines)}
+                              >
+                                ${this._suggestingWineIds.size > 0
+                        ? `⏳ IA (${this._suggestingWineIds.size})...`
+                        : "✨ Tout suggérer"}
+                              </button>
+                            `
                     : A}
+                        ${this._activeTab !== "all"
+                    ? b `
+                              <button
+                                class="btn btn-primary"
+                                style="font-size: 0.78em; padding: 4px 10px"
+                                ?disabled=${this._assigningAll}
+                                @click=${() => this._assignAllToActiveCabinet(this._activeTab)}
+                              >
+                                ${this._assigningAll ? "Rangement..." : `📥 Tout ranger ici (${unassignedWines.length})`}
+                              </button>
+                            `
+                    : A}
+                      </div>
                     </div>
                     <div class="wine-list" style="border-top: 1px solid var(--wc-border)">
                       ${unassignedWines.map((wine) => {
                     const typeColor = WINE_TYPE_COLORS[wine.type] || WINE_TYPE_COLORS.red;
                     const sug = this._suggestionsByWine[wine.id] || wine.suggested_placement;
-                    const isBusy = this._suggestingWineId === wine.id;
+                    const isBusy = this._suggestingWineIds.has(wine.id);
                     return b `
                             <div
                               class="wine-list-item"
@@ -14193,7 +14219,7 @@ let WineCellarCard = class WineCellarCard extends i {
                                       <button
                                         class="btn btn-outline"
                                         style="font-size:0.75em;padding:4px 8px;border-color:#1565c0;color:#1565c0"
-                                        ?disabled=${!!this._suggestingWineId}
+                                        ?disabled=${isBusy}
                                         @click=${(e) => this._suggestPlacement(wine, e)}
                                       >
                                         ${isBusy ? "⏳ IA..." : "✨ Suggérer"}
@@ -15542,7 +15568,7 @@ __decorate([
 ], WineCellarCard.prototype, "_expandAllDepths", void 0);
 __decorate([
     r()
-], WineCellarCard.prototype, "_suggestingWineId", void 0);
+], WineCellarCard.prototype, "_suggestingWineIds", void 0);
 __decorate([
     r()
 ], WineCellarCard.prototype, "_suggestionsByWine", void 0);

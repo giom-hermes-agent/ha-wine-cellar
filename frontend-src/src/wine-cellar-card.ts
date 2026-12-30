@@ -76,7 +76,7 @@ export class WineCellarCard extends LitElement {
   @state() private _showWineList = false;
   @state() private _showInventory = false;
   @state() private _expandAllDepths = false;
-  @state() private _suggestingWineId: string | null = null;
+  @state() private _suggestingWineIds: Set<string> = new Set();
   @state() private _suggestionsByWine: Record<string, { cabinet_id: string; cabinet_name: string; row: number; col: number; depth: number; reason: string; enriched?: boolean }> = {};
   @state() private _assigningAll = false;
   private _findingsCache: {
@@ -1566,24 +1566,36 @@ export class WineCellarCard extends LitElement {
 
   private async _suggestPlacement(wine: Wine, e?: Event) {
     e?.stopPropagation();
-    if (this._suggestingWineId) return;
-    this._suggestingWineId = wine.id;
+    if (this._suggestingWineIds.has(wine.id)) return;
+    const nextStart = new Set(this._suggestingWineIds);
+    nextStart.add(wine.id);
+    this._suggestingWineIds = nextStart;
     try {
       const res: any = await this.hass.callWS({
         type: "wine_cellar/suggest_placement",
         wine_id: wine.id,
       });
       if (res?.error) {
-        this._showToast(`Erreur IA : ${res.error}`);
+        this._showToast(`Erreur IA (${wine.name}) : ${res.error}`);
       } else {
         this._suggestionsByWine = { ...this._suggestionsByWine, [wine.id]: res };
         if (res.enriched) await this._loadData();
       }
     } catch (err) {
       console.error("Suggest placement failed:", err);
-      this._showToast("Impossible d'obtenir une suggestion IA");
+      this._showToast(`Impossible d'obtenir une suggestion IA (${wine.name})`);
     } finally {
-      this._suggestingWineId = null;
+      const nextDone = new Set(this._suggestingWineIds);
+      nextDone.delete(wine.id);
+      this._suggestingWineIds = nextDone;
+    }
+  }
+
+  private _suggestAllUnassigned(wines: Wine[]) {
+    for (const w of wines) {
+      if (!this._suggestingWineIds.has(w.id) && !this._suggestionsByWine[w.id] && !w.suggested_placement) {
+        void this._suggestPlacement(w);
+      }
     }
   }
 
@@ -2575,24 +2587,39 @@ export class WineCellarCard extends LitElement {
                       <div style="font-size: 0.9em; font-weight: 600; color: var(--wc-text-secondary)">
                         📦 À ranger (${unassignedWines.length}) — appui long pour placer
                       </div>
-                      ${this._activeTab !== "all"
-                        ? html`
-                            <button
-                              class="btn btn-primary"
-                              style="font-size: 0.78em; padding: 4px 10px"
-                              ?disabled=${this._assigningAll}
-                              @click=${() => this._assignAllToActiveCabinet(this._activeTab)}
-                            >
-                              ${this._assigningAll ? "Rangement..." : `📥 Tout ranger ici (${unassignedWines.length})`}
-                            </button>
-                          `
-                        : nothing}
+                      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                        ${this._hasGemini && unassignedWines.some((w) => !this._suggestionsByWine[w.id] && !w.suggested_placement)
+                          ? html`
+                              <button
+                                class="btn btn-outline"
+                                style="font-size: 0.78em; padding: 4px 10px; border-color:#1565c0; color:#1565c0"
+                                @click=${() => this._suggestAllUnassigned(unassignedWines)}
+                              >
+                                ${this._suggestingWineIds.size > 0
+                                  ? `⏳ IA (${this._suggestingWineIds.size})...`
+                                  : "✨ Tout suggérer"}
+                              </button>
+                            `
+                          : nothing}
+                        ${this._activeTab !== "all"
+                          ? html`
+                              <button
+                                class="btn btn-primary"
+                                style="font-size: 0.78em; padding: 4px 10px"
+                                ?disabled=${this._assigningAll}
+                                @click=${() => this._assignAllToActiveCabinet(this._activeTab)}
+                              >
+                                ${this._assigningAll ? "Rangement..." : `📥 Tout ranger ici (${unassignedWines.length})`}
+                              </button>
+                            `
+                          : nothing}
+                      </div>
                     </div>
                     <div class="wine-list" style="border-top: 1px solid var(--wc-border)">
                       ${unassignedWines.map((wine) => {
                           const typeColor = WINE_TYPE_COLORS[wine.type as WineType] || WINE_TYPE_COLORS.red;
                           const sug = this._suggestionsByWine[wine.id] || wine.suggested_placement;
-                          const isBusy = this._suggestingWineId === wine.id;
+                          const isBusy = this._suggestingWineIds.has(wine.id);
                           return html`
                             <div
                               class="wine-list-item"
@@ -2629,7 +2656,7 @@ export class WineCellarCard extends LitElement {
                                       <button
                                         class="btn btn-outline"
                                         style="font-size:0.75em;padding:4px 8px;border-color:#1565c0;color:#1565c0"
-                                        ?disabled=${!!this._suggestingWineId}
+                                        ?disabled=${isBusy}
                                         @click=${(e: Event) => this._suggestPlacement(wine, e)}
                                       >
                                         ${isBusy ? "⏳ IA..." : "✨ Suggérer"}
