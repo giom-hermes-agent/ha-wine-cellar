@@ -1114,6 +1114,7 @@ async def _reconcile_cellar(
 
     # ── Apply Vivino → Cork Dork adds (safe: local only) ──────────────
     added = 0
+    unassigned_added_ids: list[str] = []
     for vid, wine, n in plan.add:
         bins = wine.get("bottle_bins") or []
         for idx in range(n):
@@ -1128,8 +1129,14 @@ async def _reconcile_cellar(
             else:
                 wine_data["cabinet_id"] = ""      # lands in the Unassigned tab
             wine_data["source"] = "vivino_cellar"
-            storage.add_wine(wine_data)
+            created = storage.add_wine(wine_data)
+            if not wine_data.get("cabinet_id") and isinstance(created, dict) and created.get("id"):
+                unassigned_added_ids.append(created["id"])
             added += 1
+
+    if unassigned_added_ids:
+        from .websocket import schedule_auto_suggest
+        schedule_auto_suggest(hass, unassigned_added_ids)
 
     # ── Fill gaps on wines that already exist ────────────────────────
     #

@@ -1589,7 +1589,7 @@ export class WineCellarCard extends LitElement {
 
   private async _applySuggestion(wine: Wine, e?: Event) {
     e?.stopPropagation();
-    const s = this._suggestionsByWine[wine.id];
+    const s = this._suggestionsByWine[wine.id] || wine.suggested_placement;
     if (!s) return;
     try {
       await this.hass.callWS({
@@ -2591,7 +2591,7 @@ export class WineCellarCard extends LitElement {
                     <div class="wine-list" style="border-top: 1px solid var(--wc-border)">
                       ${unassignedWines.map((wine) => {
                           const typeColor = WINE_TYPE_COLORS[wine.type as WineType] || WINE_TYPE_COLORS.red;
-                          const sug = this._suggestionsByWine[wine.id];
+                          const sug = this._suggestionsByWine[wine.id] || wine.suggested_placement;
                           const isBusy = this._suggestingWineId === wine.id;
                           return html`
                             <div

@@ -13170,7 +13170,7 @@ let WineCellarCard = class WineCellarCard extends i {
     }
     async _applySuggestion(wine, e) {
         e?.stopPropagation();
-        const s = this._suggestionsByWine[wine.id];
+        const s = this._suggestionsByWine[wine.id] || wine.suggested_placement;
         if (!s)
             return;
         try {
@@ -14155,7 +14155,7 @@ let WineCellarCard = class WineCellarCard extends i {
                     <div class="wine-list" style="border-top: 1px solid var(--wc-border)">
                       ${unassignedWines.map((wine) => {
                     const typeColor = WINE_TYPE_COLORS[wine.type] || WINE_TYPE_COLORS.red;
-                    const sug = this._suggestionsByWine[wine.id];
+                    const sug = this._suggestionsByWine[wine.id] || wine.suggested_placement;
                     const isBusy = this._suggestingWineId === wine.id;
                     return b `
                             <div

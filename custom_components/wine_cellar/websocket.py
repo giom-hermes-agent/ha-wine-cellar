@@ -441,6 +441,8 @@ async def ws_add_wine(
 
     # Auto-enrich: run Vivino lookup in background after adding
     hass.async_create_task(_auto_enrich_wine(hass, wine))
+    if not wine.get("cabinet_id"):
+        schedule_auto_suggest(hass, [wine["id"]])
 
 
 @websocket_api.websocket_command(
@@ -698,6 +700,8 @@ async def ws_move_wine(
         msg.get("depth", 0),
     )
     if wine:
+        if msg["cabinet_id"] and wine.get("suggested_placement"):
+            storage.update_wine(wine["id"], {"suggested_placement": None})
         await storage.async_save()
         hass.bus.async_fire(f"{DOMAIN}_updated")
     connection.send_result(msg["id"], {"wine": wine})
@@ -2296,29 +2300,19 @@ def _valid_quinconce_slots(
     return valid
 
 
-@websocket_api.websocket_command(
-    {
-        vol.Required("type"): "wine_cellar/suggest_placement",
-        vol.Required("wine_id"): str,
-    }
-)
-@websocket_api.async_response
-async def ws_suggest_placement(
+async def async_compute_placement_suggestion(
     hass: HomeAssistant,
-    connection: websocket_api.ActiveConnection,
-    msg: dict[str, Any],
-) -> None:
-    """Enrich an unassigned wine if needed and ask Gemini for the best valid slot."""
+    wine_id: str,
+) -> dict[str, Any]:
+    """Enrich an unassigned wine if needed, ask Gemini for the best valid slot, and persist it."""
     storage = hass.data[DOMAIN]["storage"]
     gemini = hass.data[DOMAIN].get("gemini")
     if not gemini:
-        connection.send_result(msg["id"], {"error": "Clé API Gemini non configurée"})
-        return
+        return {"error": "Clé API Gemini non configurée"}
 
-    wine = storage.get_wine(msg["wine_id"])
+    wine = storage.get_wine(wine_id)
     if not wine:
-        connection.send_result(msg["id"], {"error": "Vin introuvable"})
-        return
+        return {"error": "Vin introuvable"}
 
     language = _get_metadata_language(hass)
     currency = _get_metadata_currency(hass)
@@ -2374,20 +2368,17 @@ async def ws_suggest_placement(
         })
 
     if not valid_slots:
-        connection.send_result(msg["id"], {"error": "Aucun emplacement libre disponible dans la cave"})
-        return
+        return {"error": "Aucun emplacement libre disponible dans la cave"}
 
     # 3) Ask Gemini to choose the best physically valid slot
     try:
         suggestion = await gemini.suggest_placement(wine, cabinets_context, valid_slots, language)
     except Exception as err:
         _LOGGER.error("Placement suggestion failed: %s", err)
-        connection.send_result(msg["id"], {"error": str(err)})
-        return
+        return {"error": str(err)}
 
     if not isinstance(suggestion, dict) or "error" in suggestion:
-        connection.send_result(msg["id"], {"error": suggestion.get("error", "Erreur IA") if isinstance(suggestion, dict) else "Réponse IA invalide"})
-        return
+        return {"error": suggestion.get("error", "Erreur IA") if isinstance(suggestion, dict) else "Réponse IA invalide"}
 
     # 4) Strictly verify gravity / validity against valid_slots
     valid_set = {(s["cabinet_id"], s["row"], s["col"], s["depth"]) for s in valid_slots}
@@ -2400,21 +2391,64 @@ async def ws_suggest_placement(
         r, c, d = 0, 0, 0
 
     if (cid, r, c, d) not in valid_set:
-        # Fall back to first valid slot in the chosen cabinet (or overall)
         cab_fallbacks = [s for s in valid_slots if s["cabinet_id"] == cid]
         chosen = cab_fallbacks[0] if cab_fallbacks else valid_slots[0]
         cid, r, c, d = chosen["cabinet_id"], chosen["row"], chosen["col"], chosen["depth"]
 
     cab_name = next((cab["name"] for cab in storage.cabinets if cab["id"] == cid), cid)
-    connection.send_result(msg["id"], {
+    payload = {
         "cabinet_id": cid,
         "cabinet_name": cab_name,
         "row": r,
         "col": c,
         "depth": d,
         "reason": str(suggestion.get("reason") or "").strip(),
-        "enriched": enriched,
-    })
+    }
+    # Persist on the wine so the card shows it immediately on next render
+    if not (storage.get_wine(wine_id) or {}).get("cabinet_id"):
+        storage.update_wine(wine_id, {"suggested_placement": payload})
+        await storage.async_save()
+        hass.bus.async_fire(f"{DOMAIN}_updated")
+
+    return {**payload, "enriched": enriched}
+
+
+def schedule_auto_suggest(hass: HomeAssistant, wine_ids: list[str]) -> None:
+    """Run placement suggestions sequentially in background for newly unassigned wines."""
+    if not wine_ids or not hass.data.get(DOMAIN, {}).get("gemini"):
+        return
+
+    async def _runner() -> None:
+        for wid in wine_ids:
+            try:
+                storage = hass.data.get(DOMAIN, {}).get("storage")
+                if not storage:
+                    return
+                w = storage.get_wine(wid)
+                if not w or w.get("cabinet_id"):
+                    continue
+                await async_compute_placement_suggestion(hass, wid)
+            except Exception as err:
+                _LOGGER.debug("Auto-suggest for %s failed: %s", wid, err)
+
+    hass.async_create_task(_runner())
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "wine_cellar/suggest_placement",
+        vol.Required("wine_id"): str,
+    }
+)
+@websocket_api.async_response
+async def ws_suggest_placement(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Enrich an unassigned wine if needed and ask Gemini for the best valid slot."""
+    res = await async_compute_placement_suggestion(hass, msg["wine_id"])
+    connection.send_result(msg["id"], res)
 
 
 @websocket_api.websocket_command(

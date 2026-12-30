@@ -32,6 +32,14 @@ export interface Wine {
   row: number | null;
   col: number | null;
   depth: number;
+  suggested_placement?: {
+    cabinet_id: string;
+    cabinet_name: string;
+    row: number;
+    col: number;
+    depth: number;
+    reason: string;
+  } | null;
   zone: string;
   user_rating: number | null;
   tasting_notes: TastingNotes | null;
