@@ -366,6 +366,8 @@ def async_register_websocket_commands(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_server_backup_restore)
     websocket_api.async_register_command(hass, ws_sync_vivino)
     websocket_api.async_register_command(hass, ws_vivino_status)
+    websocket_api.async_register_command(hass, ws_suggest_placement)
+    websocket_api.async_register_command(hass, ws_assign_all_to_cabinet)
 
 
 @websocket_api.websocket_command({vol.Required("type"): "wine_cellar/get_wines"})
@@ -2234,3 +2236,246 @@ def ws_get_storage_info(
         "barcode_cache_bytes": _size(cache),
         "barcode_cache_count": len(cache),
     })
+
+
+def _valid_quinconce_slots(
+    cabinet: dict[str, Any],
+    wines: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Return all physically valid (gravity-supported) free grid slots in a cabinet."""
+    cab_id = cabinet.get("id", "")
+    rows = cabinet.get("rows", 0)
+    cols = cabinet.get("cols", 0)
+    depth_max = cabinet.get("depth", 1) or 1
+    staggered = bool(cabinet.get("staggered", False))
+    offset = 1 if cabinet.get("staggered_invert", False) else 0
+    storage_row_nums = {sr.get("row") for sr in (cabinet.get("storage_rows") or [])}
+
+    occupied = {
+        (w.get("row"), w.get("col"), w.get("depth", 0) or 0)
+        for w in wines
+        if w.get("cabinet_id") == cab_id
+        and not w.get("zone")
+        and w.get("row") is not None
+        and w.get("col") is not None
+    }
+
+    valid: list[dict[str, Any]] = []
+    for d in range(depth_max):
+        for r in range(rows):
+            if r in storage_row_nums:
+                continue
+            is_narrow = staggered and cols > 1 and ((r + d + offset) % 2 == 1)
+            row_cols = (cols - 1) if is_narrow else cols
+            for c in range(row_cols):
+                if (r, c, d) in occupied:
+                    continue
+                if r == 0:
+                    supported = True
+                elif staggered and cols > 1:
+                    if is_narrow:
+                        supported = ((r - 1, c, d) in occupied) and ((r - 1, c + 1, d) in occupied)
+                    elif c == 0:
+                        supported = (r - 1, 0, d) in occupied
+                    elif c == cols - 1:
+                        supported = (r - 1, cols - 2, d) in occupied
+                    else:
+                        supported = ((r - 1, c - 1, d) in occupied) and ((r - 1, c, d) in occupied)
+                else:
+                    supported = (r - 1, c, d) in occupied
+                if supported:
+                    slot: dict[str, Any] = {
+                        "cabinet_id": cab_id,
+                        "row": r,
+                        "col": c,
+                        "depth": d,
+                    }
+                    if d == 0 and depth_max > 1:
+                        slot["back_occupied"] = (r, c, 1) in occupied
+                    valid.append(slot)
+    return valid
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "wine_cellar/suggest_placement",
+        vol.Required("wine_id"): str,
+    }
+)
+@websocket_api.async_response
+async def ws_suggest_placement(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Enrich an unassigned wine if needed and ask Gemini for the best valid slot."""
+    storage = hass.data[DOMAIN]["storage"]
+    gemini = hass.data[DOMAIN].get("gemini")
+    if not gemini:
+        connection.send_result(msg["id"], {"error": "Clé API Gemini non configurée"})
+        return
+
+    wine = storage.get_wine(msg["wine_id"])
+    if not wine:
+        connection.send_result(msg["id"], {"error": "Vin introuvable"})
+        return
+
+    language = _get_metadata_language(hass)
+    currency = _get_metadata_currency(hass)
+
+    # 1) Auto-enrich with Gemini (+ Search Grounding) if missing style/window info
+    enriched = False
+    if not wine.get("description") or not wine.get("drink_by"):
+        try:
+            ai_res = await gemini.analyze_single_wine(wine, language, currency)
+            if isinstance(ai_res, dict) and "error" not in ai_res:
+                updates = _build_ai_updates(wine, ai_res, currency)
+                if updates:
+                    storage.update_wine(wine["id"], updates)
+                    await storage.async_save()
+                    hass.bus.async_fire(f"{DOMAIN}_updated")
+                    wine = storage.get_wine(wine["id"]) or wine
+                    enriched = True
+        except Exception as err:
+            _LOGGER.warning("Auto-enrich before placement suggestion failed: %s", err)
+
+    # 2) Compute physically valid grid slots across all non-off-cellar grid cabinets
+    grid_cabinets = [
+        c for c in sorted(storage.cabinets, key=lambda x: x.get("order", 0))
+        if c.get("type") == "grid" and c.get("rows", 0) > len(c.get("storage_rows") or [])
+    ]
+    valid_slots: list[dict[str, Any]] = []
+    cabinets_context: list[dict[str, Any]] = []
+    for cab in grid_cabinets:
+        cab_slots = _valid_quinconce_slots(cab, storage.wines)
+        valid_slots.extend(cab_slots)
+        cab_wines = [
+            {
+                "name": w.get("name"),
+                "winery": w.get("winery"),
+                "vintage": w.get("vintage"),
+                "type": w.get("type"),
+                "region": w.get("region"),
+                "row": w.get("row"),
+                "col": w.get("col"),
+                "depth": w.get("depth", 0),
+            }
+            for w in storage.wines
+            if w.get("cabinet_id") == cab["id"] and not w.get("zone")
+        ]
+        cabinets_context.append({
+            "id": cab["id"],
+            "name": cab["name"],
+            "rows": cab["rows"],
+            "cols": cab["cols"],
+            "depth": cab.get("depth", 1),
+            "staggered": bool(cab.get("staggered", False)),
+            "wines": cab_wines,
+        })
+
+    if not valid_slots:
+        connection.send_result(msg["id"], {"error": "Aucun emplacement libre disponible dans la cave"})
+        return
+
+    # 3) Ask Gemini to choose the best physically valid slot
+    try:
+        suggestion = await gemini.suggest_placement(wine, cabinets_context, valid_slots, language)
+    except Exception as err:
+        _LOGGER.error("Placement suggestion failed: %s", err)
+        connection.send_result(msg["id"], {"error": str(err)})
+        return
+
+    if not isinstance(suggestion, dict) or "error" in suggestion:
+        connection.send_result(msg["id"], {"error": suggestion.get("error", "Erreur IA") if isinstance(suggestion, dict) else "Réponse IA invalide"})
+        return
+
+    # 4) Strictly verify gravity / validity against valid_slots
+    valid_set = {(s["cabinet_id"], s["row"], s["col"], s["depth"]) for s in valid_slots}
+    cid = str(suggestion.get("cabinet_id") or "")
+    try:
+        r = int(suggestion.get("row", 0))
+        c = int(suggestion.get("col", 0))
+        d = int(suggestion.get("depth", 0))
+    except (TypeError, ValueError):
+        r, c, d = 0, 0, 0
+
+    if (cid, r, c, d) not in valid_set:
+        # Fall back to first valid slot in the chosen cabinet (or overall)
+        cab_fallbacks = [s for s in valid_slots if s["cabinet_id"] == cid]
+        chosen = cab_fallbacks[0] if cab_fallbacks else valid_slots[0]
+        cid, r, c, d = chosen["cabinet_id"], chosen["row"], chosen["col"], chosen["depth"]
+
+    cab_name = next((cab["name"] for cab in storage.cabinets if cab["id"] == cid), cid)
+    connection.send_result(msg["id"], {
+        "cabinet_id": cid,
+        "cabinet_name": cab_name,
+        "row": r,
+        "col": c,
+        "depth": d,
+        "reason": str(suggestion.get("reason") or "").strip(),
+        "enriched": enriched,
+    })
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "wine_cellar/assign_all_to_cabinet",
+        vol.Required("cabinet_id"): str,
+        vol.Optional("wine_ids"): [str],
+    }
+)
+@websocket_api.async_response
+async def ws_assign_all_to_cabinet(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Assign all unassigned wines (or specified IDs) into a single cabinet respecting quinconce gravity."""
+    storage = hass.data[DOMAIN]["storage"]
+    cab = next((c for c in storage.cabinets if c["id"] == msg["cabinet_id"]), None)
+    if not cab:
+        connection.send_result(msg["id"], {"error": "Clayette introuvable"})
+        return
+
+    wanted_ids = set(msg.get("wine_ids") or [])
+    targets = [
+        w for w in storage.wines
+        if not w.get("cabinet_id") and (not wanted_ids or w.get("id") in wanted_ids)
+    ]
+
+    placed = 0
+    skipped = 0
+    storage_rows = cab.get("storage_rows") or []
+    is_zone_only = cab.get("rows", 0) <= len(storage_rows) and len(storage_rows) > 0
+
+    for w in targets:
+        if is_zone_only:
+            # Pick first non-full storage zone
+            chosen_zone = None
+            for sr in storage_rows:
+                z = f"storage-{sr['row']}"
+                used = sum(1 for x in storage.wines if x.get("cabinet_id") == cab["id"] and x.get("zone") == z)
+                cap = storage._storage_row_capacity(sr)
+                if used < cap:
+                    chosen_zone = z
+                    break
+            if chosen_zone:
+                storage.move_wine(w["id"], cab["id"], None, None, chosen_zone, 0)
+                placed += 1
+            else:
+                skipped += 1
+        else:
+            slots = _valid_quinconce_slots(cab, storage.wines)
+            if not slots:
+                skipped += 1
+                continue
+            # Fill bottom-up (row asc), depth 0 then 1, col asc
+            slots.sort(key=lambda s: (s["row"], s["depth"], s["col"]))
+            s = slots[0]
+            storage.move_wine(w["id"], cab["id"], s["row"], s["col"], "", s["depth"])
+            placed += 1
+
+    if placed:
+        await storage.async_save()
+        hass.bus.async_fire(f"{DOMAIN}_updated")
+    connection.send_result(msg["id"], {"placed": placed, "skipped": skipped})

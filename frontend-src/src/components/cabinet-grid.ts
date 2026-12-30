@@ -970,7 +970,8 @@ export class CabinetGrid extends LitElement {
 
   private _renderGridRow(row: number, cols: number, targetDepth = 0) {
     const cabinetDepth = (this.cabinet as any).depth || 1;
-    const isStaggeredNarrow = !!this.cabinet.staggered && cols > 1 && ((row + targetDepth) % 2 === 1);
+    const offset = this.cabinet.staggered_invert ? 1 : 0;
+    const isStaggeredNarrow = !!this.cabinet.staggered && cols > 1 && ((row + targetDepth + offset) % 2 === 1);
     const rowCols = isStaggeredNarrow ? cols - 1 : cols;
     const depthTag = cabinetDepth > 1 ? (targetDepth === 0 ? "Avant" : targetDepth === 1 ? "Arrière" : `Prof. ${targetDepth + 1}`) : "";
     return html`

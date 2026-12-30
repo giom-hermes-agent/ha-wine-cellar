@@ -2081,7 +2081,8 @@ let CabinetGrid = class CabinetGrid extends i {
     }
     _renderGridRow(row, cols, targetDepth = 0) {
         const cabinetDepth = this.cabinet.depth || 1;
-        const isStaggeredNarrow = !!this.cabinet.staggered && cols > 1 && ((row + targetDepth) % 2 === 1);
+        const offset = this.cabinet.staggered_invert ? 1 : 0;
+        const isStaggeredNarrow = !!this.cabinet.staggered && cols > 1 && ((row + targetDepth + offset) % 2 === 1);
         const rowCols = isStaggeredNarrow ? cols - 1 : cols;
         const depthTag = cabinetDepth > 1 ? (targetDepth === 0 ? "Avant" : targetDepth === 1 ? "Arrière" : `Prof. ${targetDepth + 1}`) : "";
         return b `
@@ -12124,6 +12125,9 @@ let WineCellarCard = class WineCellarCard extends i {
         this._showWineList = false;
         this._showInventory = false;
         this._expandAllDepths = false;
+        this._suggestingWineId = null;
+        this._suggestionsByWine = {};
+        this._assigningAll = false;
         this._findingsCache = null;
         this._unsubscribe = null;
         this._subscribing = false;
@@ -13137,6 +13141,88 @@ let WineCellarCard = class WineCellarCard extends i {
             this._showToast("Erreur lors de l'échange");
         }
     }
+    async _suggestPlacement(wine, e) {
+        e?.stopPropagation();
+        if (this._suggestingWineId)
+            return;
+        this._suggestingWineId = wine.id;
+        try {
+            const res = await this.hass.callWS({
+                type: "wine_cellar/suggest_placement",
+                wine_id: wine.id,
+            });
+            if (res?.error) {
+                this._showToast(`Erreur IA : ${res.error}`);
+            }
+            else {
+                this._suggestionsByWine = { ...this._suggestionsByWine, [wine.id]: res };
+                if (res.enriched)
+                    await this._loadData();
+            }
+        }
+        catch (err) {
+            console.error("Suggest placement failed:", err);
+            this._showToast("Impossible d'obtenir une suggestion IA");
+        }
+        finally {
+            this._suggestingWineId = null;
+        }
+    }
+    async _applySuggestion(wine, e) {
+        e?.stopPropagation();
+        const s = this._suggestionsByWine[wine.id];
+        if (!s)
+            return;
+        try {
+            await this.hass.callWS({
+                type: "wine_cellar/move_wine",
+                wine_id: wine.id,
+                cabinet_id: s.cabinet_id,
+                zone: "",
+                row: s.row,
+                col: s.col,
+                depth: s.depth,
+            });
+            const next = { ...this._suggestionsByWine };
+            delete next[wine.id];
+            this._suggestionsByWine = next;
+            const dLabel = s.depth === 0 ? "Avant" : s.depth === 1 ? "Arrière" : `Prof. ${s.depth + 1}`;
+            this._showToast(`Placé « ${wine.name} » → ${s.cabinet_name} · R${s.row + 1} C${s.col + 1} (${dLabel})`);
+            await this._loadData();
+        }
+        catch (err) {
+            console.error("Apply suggestion failed:", err);
+            this._showToast("Erreur lors du placement");
+        }
+    }
+    async _assignAllToActiveCabinet(cabinetId) {
+        if (this._assigningAll)
+            return;
+        this._assigningAll = true;
+        try {
+            const res = await this.hass.callWS({
+                type: "wine_cellar/assign_all_to_cabinet",
+                cabinet_id: cabinetId,
+            });
+            if (res?.error) {
+                this._showToast(`Erreur : ${res.error}`);
+            }
+            else {
+                const msg = res.skipped
+                    ? `${res.placed} bouteille(s) rangée(s) (${res.skipped} non placée(s), clayette pleine)`
+                    : `${res.placed} bouteille(s) rangée(s) dans cette section !`;
+                this._showToast(msg);
+                await this._loadData();
+            }
+        }
+        catch (err) {
+            console.error("Assign all failed:", err);
+            this._showToast("Erreur lors du rangement groupé");
+        }
+        finally {
+            this._assigningAll = false;
+        }
+    }
     async _onWineDrop(e) {
         const d = e.detail;
         // Reordering within the same bulk zone: dropped on/near another bottle
@@ -14047,19 +14133,34 @@ let WineCellarCard = class WineCellarCard extends i {
                           ></cabinet-grid>
                         `)}
               </div>
-              ${this._activeTab === "all" && unassignedWines.length > 0
+              ${unassignedWines.length > 0
                 ? b `
-                    <div style="padding: 8px 16px 2px">
-                      <div style="font-size: 0.9em; font-weight: 600; color: var(--wc-text-secondary); margin-bottom: 4px">
+                    <div style="padding: 8px 16px 4px; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap">
+                      <div style="font-size: 0.9em; font-weight: 600; color: var(--wc-text-secondary)">
                         📦 À ranger (${unassignedWines.length}) — appui long pour placer
                       </div>
+                      ${this._activeTab !== "all"
+                    ? b `
+                            <button
+                              class="btn btn-primary"
+                              style="font-size: 0.78em; padding: 4px 10px"
+                              ?disabled=${this._assigningAll}
+                              @click=${() => this._assignAllToActiveCabinet(this._activeTab)}
+                            >
+                              ${this._assigningAll ? "Rangement..." : `📥 Tout ranger ici (${unassignedWines.length})`}
+                            </button>
+                          `
+                    : A}
                     </div>
                     <div class="wine-list" style="border-top: 1px solid var(--wc-border)">
                       ${unassignedWines.map((wine) => {
                     const typeColor = WINE_TYPE_COLORS[wine.type] || WINE_TYPE_COLORS.red;
+                    const sug = this._suggestionsByWine[wine.id];
+                    const isBusy = this._suggestingWineId === wine.id;
                     return b `
                             <div
                               class="wine-list-item"
+                              style="flex-wrap: wrap"
                               @touchstart=${() => this._startUnassignedLongPress(wine)}
                               @touchend=${() => this._cancelUnassignedLongPress()}
                               @touchmove=${() => this._cancelUnassignedLongPress()}
@@ -14086,7 +14187,61 @@ let WineCellarCard = class WineCellarCard extends i {
                                   ${wine.rating ? ` · ★${wine.rating}` : ""}
                                 </div>
                               </div>
-                              <div class="wine-list-location" style="color:#e65100">À ranger</div>
+                              <div style="display:flex;align-items:center;gap:6px" @click=${(e) => e.stopPropagation()} @mousedown=${(e) => e.stopPropagation()} @touchstart=${(e) => e.stopPropagation()}>
+                                ${this._hasGemini
+                        ? b `
+                                      <button
+                                        class="btn btn-outline"
+                                        style="font-size:0.75em;padding:4px 8px;border-color:#1565c0;color:#1565c0"
+                                        ?disabled=${!!this._suggestingWineId}
+                                        @click=${(e) => this._suggestPlacement(wine, e)}
+                                      >
+                                        ${isBusy ? "⏳ IA..." : "✨ Suggérer"}
+                                      </button>
+                                    `
+                        : A}
+                                <div class="wine-list-location" style="color:#e65100">À ranger</div>
+                              </div>
+                              ${sug
+                        ? b `
+                                    <div
+                                      style="flex-basis:100%;margin-top:8px;padding:8px 10px;border-radius:8px;background:rgba(21,101,192,0.08);border:1px solid rgba(21,101,192,0.28);display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap"
+                                      @click=${(e) => e.stopPropagation()}
+                                      @mousedown=${(e) => e.stopPropagation()}
+                                      @touchstart=${(e) => e.stopPropagation()}
+                                    >
+                                      <div style="flex:1;min-width:180px">
+                                        <div style="font-size:0.82em;font-weight:600;color:#1565c0">
+                                          ✨ ${sug.cabinet_name} · R${sug.row + 1} C${sug.col + 1} · ${sug.depth === 0 ? "Avant" : sug.depth === 1 ? "Arrière" : `Prof. ${sug.depth + 1}`}
+                                        </div>
+                                        ${sug.reason
+                            ? b `<div style="font-size:0.78em;color:var(--wc-text-secondary);margin-top:2px">${sug.reason}</div>`
+                            : A}
+                                      </div>
+                                      <div style="display:flex;gap:6px">
+                                        <button
+                                          class="btn btn-primary"
+                                          style="font-size:0.76em;padding:5px 10px;background:#2e7d32"
+                                          @click=${(e) => this._applySuggestion(wine, e)}
+                                        >
+                                          ✓ Placer ici
+                                        </button>
+                                        <button
+                                          class="btn btn-outline"
+                                          style="font-size:0.76em;padding:5px 8px"
+                                          @click=${(e) => {
+                            e.stopPropagation();
+                            const next = { ...this._suggestionsByWine };
+                            delete next[wine.id];
+                            this._suggestionsByWine = next;
+                        }}
+                                        >
+                                          ✕
+                                        </button>
+                                      </div>
+                                    </div>
+                                  `
+                        : A}
                             </div>
                           `;
                 })}
@@ -15385,6 +15540,15 @@ __decorate([
 __decorate([
     r()
 ], WineCellarCard.prototype, "_expandAllDepths", void 0);
+__decorate([
+    r()
+], WineCellarCard.prototype, "_suggestingWineId", void 0);
+__decorate([
+    r()
+], WineCellarCard.prototype, "_suggestionsByWine", void 0);
+__decorate([
+    r()
+], WineCellarCard.prototype, "_assigningAll", void 0);
 __decorate([
     r()
 ], WineCellarCard.prototype, "_showArrangement", void 0);

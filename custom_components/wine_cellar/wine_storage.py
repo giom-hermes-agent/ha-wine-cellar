@@ -351,13 +351,14 @@ class WineCellarStorage:
         cols = cabinet.get("cols", 0)
         depth = cabinet.get("depth", 1) or 1
         staggered = bool(cabinet.get("staggered", False))
+        offset = 1 if cabinet.get("staggered_invert", False) else 0
         if staggered and cols > 1:
             capacity = 0
             for d in range(depth):
                 for r in range(rows):
                     if r in storage_row_nums:
                         continue
-                    capacity += (cols - 1) if ((r + d) % 2 == 1) else cols
+                    capacity += (cols - 1) if ((r + d + offset) % 2 == 1) else cols
         else:
             grid_rows = max(0, rows - len(storage_rows))
             capacity = grid_rows * cols * depth

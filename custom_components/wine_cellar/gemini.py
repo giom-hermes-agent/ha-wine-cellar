@@ -681,6 +681,56 @@ Wines:
 
         return {"dispositions": cleaned}
 
+    async def suggest_placement(
+        self,
+        wine: dict[str, Any],
+        cabinets_context: list[dict[str, Any]],
+        valid_slots: list[dict[str, Any]],
+        language: str = "fr",
+    ) -> dict[str, Any]:
+        """Recommend the best physically valid cellar slot for a wine."""
+        current_year = datetime.now().year
+        prompt = f"""Tu es un sommelier expert chargé de ranger une bouteille dans une cave à vin Haier en quinconce/tête-bêche. Année actuelle : {current_year}.
+
+BOUTEILLE À RANGER :
+- Nom : {wine.get('name', '')}
+- Producteur : {wine.get('winery', '')}
+- Millésime : {wine.get('vintage') or 'NV'}
+- Type : {wine.get('type', '')}
+- Région : {wine.get('region', '')} ({wine.get('country', '')})
+- Cépage : {wine.get('grape_variety', '')}
+- Apogée / Fenêtre : {wine.get('drink_window') or wine.get('drink_by') or 'inconnue'} (statut: {wine.get('disposition') or '?'})
+- Description : {wine.get('description') or ''}
+
+CLAYETTES ET BOUTEILLES DÉJÀ RANGÉES :
+{json.dumps(cabinets_context, ensure_ascii=False)}
+
+EMPLACEMENTS LIBRES PHYSIQUEMENT VALIDES (gravité déjà vérifiée — tu DOIS choisir EXACTEMENT un de ces slots) :
+{json.dumps(valid_slots, ensure_ascii=False)}
+
+RÈGLES DE RANGEMENT DE L'UTILISATEUR :
+1. Choisis la clayette qui correspond le mieux au style du vin :
+   - Blancs secs & minéraux (ex. Chablis, Sancerre, Muscadet, Riesling sec...)
+   - Blancs ronds, fruités & Rosés (ex. Chardonnay ample, Viognier, Pinot Gris, Rosés...)
+   - Liquoreux & Doux (Sauternes, vendanges tardives, moelleux...)
+   - Rouges souples & fruités (peu tanniques : Bourgogne, Beaujolais, Loire, Pinot Noir...)
+   - Rouges puissants & tanniques (garde : Bordeaux, Rhône, Sud-Ouest, Languedoc...)
+   - Bas de cave — Champagnes & Effervescents (Champagne, Crémant, Pét'Nat, Prosecco, Frizzante...)
+2. Profondeur : mets plutôt à l'ARRIÈRE (depth=1) les vins à garder longtemps, et à l'AVANT (depth=0) les vins à boire bientôt.
+3. Regroupement en colonne : si la même bouteille (doublon/caisse) ou le même producteur / même appellation est déjà présent sur la clayette, privilégie la même colonne (ou une colonne adjacente).
+4. Gradient gauche → droite : sur les blancs, les plus secs/minéraux plutôt à gauche (col faible) et les plus ronds/fruités vers la droite (col élevée) ; sur les rouges, les plus souples à gauche et les plus structurés à droite.
+5. Respecte STRICTEMENT la liste EMPLACEMENTS LIBRES PHYSIQUEMENT VALIDES fournie ci-dessus (ne jamais inventer une case hors liste).
+
+Réponds UNIQUEMENT avec un objet JSON :
+{{
+  "cabinet_id": "id exact de la clayette",
+  "row": 0,
+  "col": 0,
+  "depth": 0,
+  "reason": "Explication courte et claire en français (1 à 2 phrases max)"
+}}"""
+        return await self._call_ai(prompt, None, timeout_s=60, temperature=0.2)
+
 
 class GeminiVisionClient(BaseAIClient):
     """Client for Google Gemini API, used directly with a Google API key."""
