@@ -12126,6 +12126,8 @@ let WineCellarCard = class WineCellarCard extends i {
         this._showInventory = false;
         this._expandAllDepths = false;
         this._suggestingWineIds = new Set();
+        this._planningAll = false;
+        this._applyingAllSuggestions = false;
         this._suggestionsByWine = {};
         this._assigningAll = false;
         this._findingsCache = null;
@@ -13172,11 +13174,57 @@ let WineCellarCard = class WineCellarCard extends i {
             this._suggestingWineIds = nextDone;
         }
     }
-    _suggestAllUnassigned(wines) {
-        for (const w of wines) {
-            if (!this._suggestingWineIds.has(w.id) && !this._suggestionsByWine[w.id] && !w.suggested_placement) {
-                void this._suggestPlacement(w);
+    async _suggestAllUnassigned() {
+        if (this._planningAll)
+            return;
+        this._planningAll = true;
+        try {
+            const res = await this.hass.callWS({
+                type: "wine_cellar/suggest_all_placements",
+            });
+            if (res?.error) {
+                this._showToast(`Erreur plan IA : ${res.error}`);
             }
+            else {
+                this._suggestionsByWine = { ...this._suggestionsByWine, ...(res?.placements || {}) };
+                this._showToast(`Plan IA global calculé pour ${res?.count || 0} bouteille(s) (zéro doublon)`);
+                await this._loadData();
+            }
+        }
+        catch (err) {
+            console.error("Batch suggest failed:", err);
+            this._showToast("Impossible de calculer le plan IA global");
+        }
+        finally {
+            this._planningAll = false;
+        }
+    }
+    async _applyAllSuggestions() {
+        if (this._applyingAllSuggestions)
+            return;
+        this._applyingAllSuggestions = true;
+        try {
+            const res = await this.hass.callWS({
+                type: "wine_cellar/apply_all_suggestions",
+            });
+            if (res?.error) {
+                this._showToast(`Erreur : ${res.error}`);
+            }
+            else {
+                this._suggestionsByWine = {};
+                const msg = res.skipped
+                    ? `${res.placed} bouteille(s) placée(s) (${res.skipped} ignorée(s))`
+                    : `${res.placed} bouteille(s) rangée(s) selon le plan IA !`;
+                this._showToast(msg);
+                await this._loadData();
+            }
+        }
+        catch (err) {
+            console.error("Apply all suggestions failed:", err);
+            this._showToast("Erreur lors de l'application du plan IA");
+        }
+        finally {
+            this._applyingAllSuggestions = false;
         }
     }
     async _applySuggestion(wine, e) {
@@ -14151,19 +14199,35 @@ let WineCellarCard = class WineCellarCard extends i {
                         📦 À ranger (${unassignedWines.length}) — appui long pour placer
                       </div>
                       <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-                        ${this._hasGemini && unassignedWines.some((w) => !this._suggestionsByWine[w.id] && !w.suggested_placement)
+                        ${this._hasGemini
                     ? b `
                               <button
                                 class="btn btn-outline"
                                 style="font-size: 0.78em; padding: 4px 10px; border-color:#1565c0; color:#1565c0"
-                                @click=${() => this._suggestAllUnassigned(unassignedWines)}
+                                ?disabled=${this._planningAll}
+                                @click=${() => this._suggestAllUnassigned()}
                               >
-                                ${this._suggestingWineIds.size > 0
-                        ? `⏳ IA (${this._suggestingWineIds.size})...`
-                        : "✨ Tout suggérer"}
+                                ${this._planningAll
+                        ? "⏳ Analyse globale IA..."
+                        : `✨ Plan IA global (${unassignedWines.length})`}
                               </button>
                             `
                     : A}
+                        ${(() => {
+                    const readyCount = unassignedWines.filter((w) => !!(this._suggestionsByWine[w.id] || w.suggested_placement)).length;
+                    return readyCount > 0
+                        ? b `
+                                <button
+                                  class="btn btn-primary"
+                                  style="font-size: 0.78em; padding: 4px 10px; background:#2e7d32"
+                                  ?disabled=${this._applyingAllSuggestions}
+                                  @click=${() => this._applyAllSuggestions()}
+                                >
+                                  ${this._applyingAllSuggestions ? "Placement..." : `✓ Tout appliquer (${readyCount})`}
+                                </button>
+                              `
+                        : A;
+                })()}
                         ${this._activeTab !== "all"
                     ? b `
                               <button
@@ -15569,6 +15633,12 @@ __decorate([
 __decorate([
     r()
 ], WineCellarCard.prototype, "_suggestingWineIds", void 0);
+__decorate([
+    r()
+], WineCellarCard.prototype, "_planningAll", void 0);
+__decorate([
+    r()
+], WineCellarCard.prototype, "_applyingAllSuggestions", void 0);
 __decorate([
     r()
 ], WineCellarCard.prototype, "_suggestionsByWine", void 0);

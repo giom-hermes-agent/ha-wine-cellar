@@ -77,6 +77,8 @@ export class WineCellarCard extends LitElement {
   @state() private _showInventory = false;
   @state() private _expandAllDepths = false;
   @state() private _suggestingWineIds: Set<string> = new Set();
+  @state() private _planningAll = false;
+  @state() private _applyingAllSuggestions = false;
   @state() private _suggestionsByWine: Record<string, { cabinet_id: string; cabinet_name: string; row: number; col: number; depth: number; reason: string; enriched?: boolean }> = {};
   @state() private _assigningAll = false;
   private _findingsCache: {
@@ -1591,11 +1593,50 @@ export class WineCellarCard extends LitElement {
     }
   }
 
-  private _suggestAllUnassigned(wines: Wine[]) {
-    for (const w of wines) {
-      if (!this._suggestingWineIds.has(w.id) && !this._suggestionsByWine[w.id] && !w.suggested_placement) {
-        void this._suggestPlacement(w);
+  private async _suggestAllUnassigned() {
+    if (this._planningAll) return;
+    this._planningAll = true;
+    try {
+      const res: any = await this.hass.callWS({
+        type: "wine_cellar/suggest_all_placements",
+      });
+      if (res?.error) {
+        this._showToast(`Erreur plan IA : ${res.error}`);
+      } else {
+        this._suggestionsByWine = { ...this._suggestionsByWine, ...(res?.placements || {}) };
+        this._showToast(`Plan IA global calculé pour ${res?.count || 0} bouteille(s) (zéro doublon)`);
+        await this._loadData();
       }
+    } catch (err) {
+      console.error("Batch suggest failed:", err);
+      this._showToast("Impossible de calculer le plan IA global");
+    } finally {
+      this._planningAll = false;
+    }
+  }
+
+  private async _applyAllSuggestions() {
+    if (this._applyingAllSuggestions) return;
+    this._applyingAllSuggestions = true;
+    try {
+      const res: any = await this.hass.callWS({
+        type: "wine_cellar/apply_all_suggestions",
+      });
+      if (res?.error) {
+        this._showToast(`Erreur : ${res.error}`);
+      } else {
+        this._suggestionsByWine = {};
+        const msg = res.skipped
+          ? `${res.placed} bouteille(s) placée(s) (${res.skipped} ignorée(s))`
+          : `${res.placed} bouteille(s) rangée(s) selon le plan IA !`;
+        this._showToast(msg);
+        await this._loadData();
+      }
+    } catch (err) {
+      console.error("Apply all suggestions failed:", err);
+      this._showToast("Erreur lors de l'application du plan IA");
+    } finally {
+      this._applyingAllSuggestions = false;
     }
   }
 
@@ -2588,19 +2629,35 @@ export class WineCellarCard extends LitElement {
                         📦 À ranger (${unassignedWines.length}) — appui long pour placer
                       </div>
                       <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-                        ${this._hasGemini && unassignedWines.some((w) => !this._suggestionsByWine[w.id] && !w.suggested_placement)
+                        ${this._hasGemini
                           ? html`
                               <button
                                 class="btn btn-outline"
                                 style="font-size: 0.78em; padding: 4px 10px; border-color:#1565c0; color:#1565c0"
-                                @click=${() => this._suggestAllUnassigned(unassignedWines)}
+                                ?disabled=${this._planningAll}
+                                @click=${() => this._suggestAllUnassigned()}
                               >
-                                ${this._suggestingWineIds.size > 0
-                                  ? `⏳ IA (${this._suggestingWineIds.size})...`
-                                  : "✨ Tout suggérer"}
+                                ${this._planningAll
+                                  ? "⏳ Analyse globale IA..."
+                                  : `✨ Plan IA global (${unassignedWines.length})`}
                               </button>
                             `
                           : nothing}
+                        ${(() => {
+                          const readyCount = unassignedWines.filter((w) => !!(this._suggestionsByWine[w.id] || w.suggested_placement)).length;
+                          return readyCount > 0
+                            ? html`
+                                <button
+                                  class="btn btn-primary"
+                                  style="font-size: 0.78em; padding: 4px 10px; background:#2e7d32"
+                                  ?disabled=${this._applyingAllSuggestions}
+                                  @click=${() => this._applyAllSuggestions()}
+                                >
+                                  ${this._applyingAllSuggestions ? "Placement..." : `✓ Tout appliquer (${readyCount})`}
+                                </button>
+                              `
+                            : nothing;
+                        })()}
                         ${this._activeTab !== "all"
                           ? html`
                               <button

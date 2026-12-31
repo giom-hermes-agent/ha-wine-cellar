@@ -731,6 +731,73 @@ Réponds UNIQUEMENT avec un objet JSON :
 }}"""
         return await self._call_ai(prompt, None, timeout_s=60, temperature=0.2)
 
+    async def suggest_batch_placements(
+        self,
+        wines: list[dict[str, Any]],
+        cabinets_context: list[dict[str, Any]],
+        language: str = "fr",
+    ) -> dict[str, Any]:
+        """Recommend a globally coherent, collision-free cellar placement plan for multiple wines at once."""
+        current_year = datetime.now().year
+        compact_wines = [
+            {
+                "wine_id": w.get("id"),
+                "name": w.get("name", ""),
+                "winery": w.get("winery", ""),
+                "vintage": w.get("vintage") or "NV",
+                "type": w.get("type", ""),
+                "region": w.get("region", ""),
+                "grape_variety": w.get("grape_variety", ""),
+                "drink_window": w.get("drink_window") or w.get("drink_by") or "",
+                "disposition": w.get("disposition") or "",
+                "description": (w.get("description") or "")[:180],
+            }
+            for w in wines
+        ]
+        prompt = f"""Tu es un sommelier expert chargé de planifier GLOBALEMENT le rangement de {len(compact_wines)} bouteilles « À ranger » dans une cave à vin Haier en quinconce/tête-bêche. Année actuelle : {current_year}.
+
+BOUTEILLES À RANGER (toutes ensemble — CHAQUE bouteille doit recevoir une case UNIQUE, ZÉRO doublon de case !) :
+{json.dumps(compact_wines, ensure_ascii=False)}
+
+CLAYETTES, GÉOMÉTRIE ET BOUTEILLES DÉJÀ EN PLACE :
+{json.dumps(cabinets_context, ensure_ascii=False)}
+
+RÈGLES PHYSIQUES STRICTES (quinconce/tête-bêche) :
+- row=0 est la rangée du BAS (R1, posée sur le bois), row=1 est au-dessus (R2), row=2 est tout en haut (R3).
+- depth=0 est AVANT, depth=1 est ARRIÈRE.
+- Sur une clayette avec staggered=true :
+  - Si staggered_invert=false (Clayettes 1 à 5, cols=6) : (row+depth) pair → 6 cols (0..5), impair → 5 cols (0..4).
+  - Si staggered_invert=true (Bas de cave Champagnes, cols=5) : (row+depth) pair → 4 cols (0..3), impair → 5 cols (0..4).
+- GRAVITÉ : pour poser une bouteille en row > 0, les 2 bouteilles de soutien en row-1 (déjà en place OU placées plus tôt dans ton plan) doivent exister ! Donc remplis TOUJOURS row=0 d'abord avant row=1, puis row=2.
+- INTERDICTION ABSOLUE de mettre 2 bouteilles sur le même (cabinet_id, row, col, depth), ni sur une case déjà occupée.
+
+RÈGLES DE RANGEMENT DE L'UTILISATEUR :
+1. Choisis la clayette qui correspond au style de chaque bouteille :
+   - Blancs secs & minéraux (Chablis, Sancerre, Muscadet, Riesling sec...)
+   - Blancs ronds, fruités & Rosés (Chardonnay ample, Viognier, Pinot Gris, Rosés...)
+   - Liquoreux & Doux (Sauternes, vendanges tardives, SGN, moelleux, Layon, Jurançon...)
+   - Rouges souples & fruités (peu tanniques : Bourgogne, Beaujolais, Loire, Pinot Noir...)
+   - Rouges puissants & tanniques (garde : Bordeaux, Rhône, Sud-Ouest, Languedoc...)
+   - Bas de cave — Champagnes & Effervescents (Champagne, Crémant, Cantillon...)
+2. Profondeur : garde longue → ARRIÈRE (depth=1), à boire bientôt → AVANT (depth=0).
+3. Regroupement en colonne : regroupe en colonnes (ou colonnes voisines) les doublons/caisses, un même producteur ou une même appellation.
+4. Gradient gauche → droite : des plus secs/légers/souples à gauche (col faible) vers les plus riches/fruités/tanniques/liquoreux à droite (col élevée).
+
+Réponds UNIQUEMENT avec un objet JSON contenant la liste ordonnée (bas→haut) pour TOUTES les bouteilles :
+{{
+  "placements": [
+    {{
+      "wine_id": "id exact",
+      "cabinet_id": "id exact de la clayette",
+      "row": 0,
+      "col": 0,
+      "depth": 1,
+      "reason": "Explication courte en français (1 phrase)"
+    }}
+  ]
+}}"""
+        return await self._call_ai(prompt, None, timeout_s=90, temperature=0.2)
+
 
 class GeminiVisionClient(BaseAIClient):
     """Client for Google Gemini API, used directly with a Google API key."""
